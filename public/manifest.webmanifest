@@ -1,0 +1,10 @@
+{
+  "name": "Inkbound — Magical Drawing Duel",
+  "short_name": "Inkbound",
+  "description": "A monochrome landscape 1v1 magical drawing fighting game.",
+  "start_url": ".",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#ffffff",
+  "theme_color": "#ffffff"
+}

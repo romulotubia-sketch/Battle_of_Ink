@@ -1,0 +1,6 @@
+{
+  "name": "Inkbound",
+  "description": "A monochrome landscape 1v1 magical drawing fighting game. Sketch spells directly to cast, clash projectiles in 3D ink space, and outduel your rival.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

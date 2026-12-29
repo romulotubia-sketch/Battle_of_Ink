@@ -1,5 +1,5 @@
-import React from 'react';
-import { Check, Lock } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Check, Lock, Maximize2, X } from 'lucide-react';
 import { CHARACTERS } from '../game/characters';
 import {
   CHALLENGES,
@@ -15,6 +15,8 @@ import {
   ULTIMATE_VARIATIONS,
   UltimateVariationId,
   XP_TO_NEXT_LEVEL,
+  getHeroCosmetics,
+  getNextMasteryUnlock,
   getPassiveVariationDef,
   getSkillVariationDef,
   getUltimateVariationDef,
@@ -197,6 +199,57 @@ const SkillEffectPreview: React.FC<{ id: string }> = ({ id }) => {
       </svg>
     );
   }
+  if (/wall|pane|shield|guard|node|barrier|bastion|brace/.test(id)) {
+    return (
+      <svg viewBox="0 0 64 28" className="w-16 h-7 shrink-0 border border-black/25 bg-white">
+        <rect x="31" y="3" width="6" height="22" fill="#fff" stroke="#000" strokeWidth="2" />
+        <line x1="10" y1="14" x2="27" y2="14" stroke="#000" strokeWidth="1.8" strokeLinecap="round" />
+        <path d="M22 10 L28 14 L22 18" fill="none" stroke="#000" strokeWidth="1.5" />
+      </svg>
+    );
+  }
+  if (/trap|mine|wire|snare|tripline/.test(id)) {
+    return (
+      <svg viewBox="0 0 64 28" className="w-16 h-7 shrink-0 border border-black/25 bg-white">
+        <line x1="8" y1="18" x2="56" y2="18" stroke="#000" strokeWidth="1.6" strokeDasharray="4 2" />
+        <circle cx="32" cy="14" r="6" fill="none" stroke="#000" strokeWidth="1.8" />
+        <circle cx="32" cy="14" r="2" fill="#000" />
+      </svg>
+    );
+  }
+  if (/hound|wisp|turret|spirit|mote|repeater|pack|orbit|decoy|echo/.test(id)) {
+    return (
+      <svg viewBox="0 0 64 28" className="w-16 h-7 shrink-0 border border-black/25 bg-white">
+        <circle cx="20" cy="14" r="5" fill="#fff" stroke="#000" strokeWidth="1.8" />
+        <circle cx="42" cy="10" r="3.5" fill="#000" />
+        <circle cx="46" cy="18" r="3.5" fill="none" stroke="#000" strokeWidth="1.6" />
+        <path d="M26 13 L37 10 M26 15 L41 18" stroke="#000" strokeWidth="1.2" strokeDasharray="2 2" />
+      </svg>
+    );
+  }
+  if (/wave|surge|tide|gale|gust|cyclone|mist|pulse|chord|ring|flask|acid|foam|undertow/.test(id)) {
+    return (
+      <svg viewBox="0 0 64 28" className="w-16 h-7 shrink-0 border border-black/25 bg-white">
+        <path d="M8 14 Q18 4 28 14 T48 14 T58 14" fill="none" stroke="#000" strokeWidth="1.8" strokeLinecap="round" />
+        <path d="M12 20 Q22 12 32 20 T52 20" fill="none" stroke="#000" strokeWidth="1.3" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (/twin|split|multi|burst|volley|fan|spread/.test(id)) {
+    return (
+      <svg viewBox="0 0 64 28" className="w-16 h-7 shrink-0 border border-black/25 bg-white">
+        <path d="M10 14 L52 6 M10 14 L54 14 M10 14 L52 22" fill="none" stroke="#000" strokeWidth="1.8" strokeLinecap="round" />
+      </svg>
+    );
+  }
+  if (/pierce|rail|lance|beam|arrow|snipe|needle|ray|flare|dash|blink|step/.test(id)) {
+    return (
+      <svg viewBox="0 0 64 28" className="w-16 h-7 shrink-0 border border-black/25 bg-white">
+        <line x1="8" y1="14" x2="54" y2="14" stroke="#000" strokeWidth="2.4" strokeLinecap="round" />
+        <polygon points="46,9 56,14 46,19" fill="#000" />
+      </svg>
+    );
+  }
   return (
     <svg viewBox="0 0 64 28" className="w-16 h-7 shrink-0 border border-black/25 bg-white">
       <line x1="12" y1="14" x2="52" y2="14" stroke="#000" strokeWidth="2" strokeLinecap="round" />
@@ -205,11 +258,16 @@ const SkillEffectPreview: React.FC<{ id: string }> = ({ id }) => {
   );
 };
 
-const FighterCosmeticPreview: React.FC<{ characterId: CharacterId; cosmetic: CosmeticId }> = ({
+const FighterCosmeticPreview: React.FC<{
+  characterId: CharacterId;
+  cosmetic: CosmeticId;
+  className?: string;
+}> = ({
   characterId,
   cosmetic,
+  className = 'w-24 h-28',
 }) => (
-  <svg viewBox="0 0 80 96" className="w-24 h-28 border-2 border-black bg-white shrink-0">
+  <svg viewBox="0 0 80 96" className={`${className} border-2 border-black bg-white shrink-0`}>
     <ellipse cx="40" cy="84" rx="18" ry="4" fill="none" stroke="rgba(0,0,0,0.35)" strokeWidth="1.2" />
     <line x1="40" y1="36" x2="40" y2="62" stroke="#000" strokeWidth="3" strokeLinecap="round" />
     <line x1="40" y1="62" x2="31" y2="82" stroke="#000" strokeWidth="3" strokeLinecap="round" />
@@ -296,6 +354,123 @@ const FighterCosmeticPreview: React.FC<{ characterId: CharacterId; cosmetic: Cos
         <ellipse cx="40" cy="14" rx="11" ry="7" fill="none" stroke="#000" strokeWidth="1.2" strokeDasharray="3 2" />
       </>
     )}
+    {(() => {
+      const legacy = new Set([
+        'none',
+        'shield_trim',
+        'smoke_scarf',
+        'ember_dots',
+        'sigil_halo',
+        'halo_crest',
+        'crown_bastion',
+        'twin_trails',
+        'orbit_runes',
+        'grand_orrery',
+      ]);
+      if (legacy.has(cosmetic)) return null;
+      const style = COSMETICS[cosmetic]?.renderStyle;
+      switch (style) {
+        case 'crown':
+          return <path d="M30 20 L32 10 L36 16 L40 6 L44 16 L48 10 L50 20" fill="none" stroke="#000" strokeWidth="2" />;
+        case 'horns':
+          return <path d="M33 21 Q22 14 27 6 M47 21 Q58 14 53 6" fill="none" stroke="#000" strokeWidth="2.2" />;
+        case 'plume':
+          return <path d="M40 19 Q52 10 38 4 Q34 12 40 19" fill="none" stroke="#000" strokeWidth="2" />;
+        case 'visor':
+          return <line x1="30" y1="27" x2="50" y2="27" stroke="#000" strokeWidth="3" />;
+        case 'mask':
+          return <path d="M32 26 L48 26 L46 35 L40 39 L34 35 Z" fill="#fff" stroke="#000" strokeWidth="2" />;
+        case 'cloak':
+          return <path d="M31 40 Q18 58 22 76 M49 40 Q62 58 58 76" fill="none" stroke="#000" strokeWidth="2.2" />;
+        case 'armor':
+          return <path d="M31 42 L49 42 L47 56 L40 60 L33 56 Z" fill="none" stroke="#000" strokeWidth="2" />;
+        case 'scarf':
+          return <path d="M35 35 Q20 40 10 32" fill="none" stroke="#000" strokeWidth="2.6" strokeLinecap="round" />;
+        case 'wings':
+          return <path d="M33 44 Q14 28 16 54 M47 44 Q66 28 64 54" fill="none" stroke="#000" strokeWidth="2" />;
+        case 'banner':
+          return (
+            <>
+              <line x1="20" y1="60" x2="20" y2="12" stroke="#000" strokeWidth="2" />
+              <polygon points="20,12 6,19 20,26" fill="none" stroke="#000" strokeWidth="1.8" />
+            </>
+          );
+        case 'pauldron':
+          return (
+            <>
+              <path d="M23 45 A7 7 0 0 1 37 45" fill="none" stroke="#000" strokeWidth="2.4" />
+              <path d="M43 45 A7 7 0 0 1 57 45" fill="none" stroke="#000" strokeWidth="2.4" />
+            </>
+          );
+        case 'gauntlet':
+          return (
+            <>
+              <circle cx="25" cy="54" r="4.5" fill="none" stroke="#000" strokeWidth="2.2" />
+              <circle cx="55" cy="52" r="4.5" fill="none" stroke="#000" strokeWidth="2.2" />
+            </>
+          );
+        case 'orb':
+          return (
+            <>
+              <circle cx="17" cy="40" r="3.6" fill="#000" />
+              <circle cx="63" cy="44" r="3.6" fill="#000" />
+            </>
+          );
+        case 'halo':
+          return <ellipse cx="40" cy="14" rx="14" ry="3.5" fill="none" stroke="#000" strokeWidth="2" />;
+        case 'sigil':
+          return <circle cx="40" cy="29" r="15" fill="none" stroke="#000" strokeWidth="1.6" strokeDasharray="3 3" />;
+        case 'orrery':
+          return (
+            <>
+              <ellipse cx="40" cy="14" rx="16" ry="4" fill="none" stroke="#000" strokeWidth="1.5" />
+              <ellipse cx="40" cy="14" rx="10" ry="7" fill="none" stroke="#000" strokeWidth="1.2" strokeDasharray="3 2" />
+            </>
+          );
+        case 'feathers':
+          return <path d="M30 42 Q14 34 12 48 M50 42 Q66 34 68 48" fill="none" stroke="#000" strokeWidth="2" />;
+        case 'waves':
+          return (
+            <>
+              <path d="M16 56 Q26 46 36 56" fill="none" stroke="#000" strokeWidth="1.8" />
+              <path d="M44 50 Q54 40 64 50" fill="none" stroke="#000" strokeWidth="1.8" />
+            </>
+          );
+        case 'gears':
+          return (
+            <>
+              <circle cx="61" cy="36" r="5" fill="none" stroke="#000" strokeWidth="1.8" />
+              <line x1="61" y1="28" x2="61" y2="44" stroke="#000" strokeWidth="1.4" />
+              <line x1="53" y1="36" x2="69" y2="36" stroke="#000" strokeWidth="1.4" />
+            </>
+          );
+        case 'flasks':
+          return (
+            <>
+              <circle cx="20" cy="60" r="4" fill="none" stroke="#000" strokeWidth="1.8" />
+              <line x1="20" y1="53" x2="20" y2="56" stroke="#000" strokeWidth="1.8" />
+              <circle cx="60" cy="60" r="4" fill="none" stroke="#000" strokeWidth="1.8" />
+              <line x1="60" y1="53" x2="60" y2="56" stroke="#000" strokeWidth="1.8" />
+            </>
+          );
+        case 'spirit':
+          return (
+            <>
+              <circle cx="61" cy="24" r="4.5" fill="#fff" stroke="#000" strokeWidth="1.8" />
+              <path d="M61 28 Q57 35 63 39" fill="none" stroke="#000" strokeWidth="1.6" />
+            </>
+          );
+        case 'stars':
+          return (
+            <>
+              <polygon points="18,22 20,26 24,27 20,29 18,33 16,29 12,27 16,26" fill="#000" />
+              <polygon points="62,20 64,24 68,25 64,27 62,31 60,27 56,25 60,24" fill="#000" />
+            </>
+          );
+        default:
+          return null;
+      }
+    })()}
   </svg>
 );
 
@@ -309,8 +484,20 @@ export const CharacterLoadoutPanel: React.FC<CharacterLoadoutPanelProps> = ({
   headerAction,
 }) => {
   const charDef = CHARACTERS[characterId];
-  const isPlanned = charDef.abilityStatus === 'planned';
   const prog = progression.characters[characterId];
+  const [previewExpanded, setPreviewExpanded] = useState(false);
+
+  useEffect(() => {
+    if (!previewExpanded) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setPreviewExpanded(false);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [previewExpanded]);
   const xpNeeded = XP_TO_NEXT_LEVEL[prog.level] || 0;
   const xpPct =
     prog.level >= MAX_MASTERY_LEVEL
@@ -320,18 +507,10 @@ export const CharacterLoadoutPanel: React.FC<CharacterLoadoutPanelProps> = ({
 
   const equippedPassive = getPassiveVariationDef(characterId, prog.equipped.passive);
   const equippedUlt = getUltimateVariationDef(characterId, prog.equipped.ultimate);
+  const nextUnlock = getNextMasteryUnlock(characterId, prog.level);
 
   const charChallenges = CHALLENGES.filter((c) => c.characterId === characterId);
-  const allCosmetics = Object.values(COSMETICS).filter((cos) => {
-    if (cos.id === 'none' || cos.id === 'halo_crest') return true;
-    if (prog.unlockedCosmetics.includes(cos.id)) return true;
-    return (
-      (characterId === 'guardian' && (cos.id === 'shield_trim' || cos.id === 'crown_bastion')) ||
-      (characterId === 'assassin' && (cos.id === 'smoke_scarf' || cos.id === 'twin_trails')) ||
-      (characterId === 'elementalist' && (cos.id === 'ember_dots' || cos.id === 'orbit_runes')) ||
-      (characterId === 'arcanist' && (cos.id === 'sigil_halo' || cos.id === 'grand_orrery'))
-    );
-  });
+  const allCosmetics = getHeroCosmetics(characterId, prog.unlockedCosmetics);
 
   const tabs: Array<{ id: CharacterPanelTab; label: string }> = [
     { id: 'info', label: 'Info' },
@@ -360,7 +539,7 @@ export const CharacterLoadoutPanel: React.FC<CharacterLoadoutPanelProps> = ({
                   Lv.{prog.level}/{MAX_MASTERY_LEVEL}
                 </span>
                 <span aria-hidden="true">·</span>
-                <span>{isPlanned ? 'Kit Planned' : 'Full Kit Ready'}</span>
+                <span>Full Kit Ready</span>
               </div>
             </div>
           </div>
@@ -376,7 +555,7 @@ export const CharacterLoadoutPanel: React.FC<CharacterLoadoutPanelProps> = ({
             <span>
               {prog.level >= MAX_MASTERY_LEVEL
                 ? `Max · ${prog.totalXp} XP`
-                : `${prog.xp}/${xpNeeded} XP`}
+                : `${prog.xp}/${xpNeeded} XP${nextUnlock ? ` · Next: Lv.${nextUnlock.level} ${nextUnlock.label}` : ''}`}
             </span>
           </div>
           <div className="w-full h-1.5 border border-black bg-white overflow-hidden">
@@ -411,20 +590,11 @@ export const CharacterLoadoutPanel: React.FC<CharacterLoadoutPanelProps> = ({
       <div className="flex-1 min-h-0 overflow-y-auto p-3 sm:p-4 flex flex-col gap-4">
         {activeTab === 'info' && (
           <>
-            {isPlanned && (
-              <div className="border border-dashed border-black p-2.5 text-[11px] leading-relaxed bg-white">
-                <span className="font-bold">Playable with Freehand Ink:</span>{' '}
-                {charDef.name} ({charDef.subtitle}) has a unique stat profile and is fully selectable right now. The passive, skills, and ultimate listed below are planned blueprints for a future update.
-              </div>
-            )}
-
             {/* Passive */}
             <section className="flex flex-col gap-1">
               <div className="flex items-baseline justify-between gap-2 border-b border-black/15 pb-1">
                 <span className="text-[11px] font-bold text-black/65">Passive Ability</span>
-                <span className="text-[10px] font-mono-num text-black/60">
-                  {isPlanned ? 'Planned' : 'Active'}
-                </span>
+                <span className="text-[10px] font-mono-num text-black/60">Active</span>
               </div>
               <div className="pt-1">
                 <div className="text-sm font-bold">{equippedPassive.name}</div>
@@ -452,14 +622,12 @@ export const CharacterLoadoutPanel: React.FC<CharacterLoadoutPanelProps> = ({
                   return (
                     <div key={sk.slot} className="py-2.5 flex items-start gap-3">
                       <div
-                        className={`w-10 h-10 shrink-0 border flex items-center justify-center bg-white ${
-                          isPlanned ? 'border-dashed border-black/60' : 'border-black'
-                        }`}
-                        title={`Pattern: ${sk.patternLabel}`}
+                        className="w-10 h-10 shrink-0 border border-black flex items-center justify-center bg-white"
+                        title={`Pattern: ${eqVar.patternLabel}`}
                       >
                         <svg viewBox="0 0 64 64" className="w-7 h-7" aria-hidden="true">
                           <path
-                            d={sk.patternSvgPath}
+                            d={eqVar.patternSvgPath}
                             fill="none"
                             stroke="#000"
                             strokeWidth="5.5"
@@ -472,7 +640,7 @@ export const CharacterLoadoutPanel: React.FC<CharacterLoadoutPanelProps> = ({
                         <div className="flex flex-wrap items-baseline justify-between gap-x-2">
                           <span className="text-sm font-bold">{eqVar.name}</span>
                           <span className="font-mono-num text-[10.5px] text-black/65">
-                            {sk.patternLabel} · {effInk} ink · {eqVar.cooldown}s CD
+                            {eqVar.patternLabel} · {effInk} ink · {eqVar.cooldown}s CD
                           </span>
                         </div>
                         <p className="text-xs text-black/80 leading-relaxed mt-0.5">{eqVar.desc}</p>
@@ -527,11 +695,6 @@ export const CharacterLoadoutPanel: React.FC<CharacterLoadoutPanelProps> = ({
 
         {activeTab === 'loadout' && (
           <>
-            {isPlanned && (
-              <div className="border border-dashed border-black p-2.5 bg-white text-[11px] leading-snug">
-                <span className="font-bold">Planned Blueprint:</span> Loadout options for {charDef.name} preview upcoming kit designs and will activate once {charDef.name}&apos;s full kit is released.
-              </div>
-            )}
 
             {/* Passive Row */}
             <div>
@@ -585,19 +748,7 @@ export const CharacterLoadoutPanel: React.FC<CharacterLoadoutPanelProps> = ({
               return (
                 <div key={slot}>
                   <div className="flex items-center gap-1.5 text-[11px] font-bold text-black/65 mb-1.5">
-                    <svg viewBox="0 0 64 64" className="w-4 h-4 border border-black/40 p-0.5 bg-white">
-                      <path
-                        d={baseSkill.patternSvgPath}
-                        fill="none"
-                        stroke="#000"
-                        strokeWidth="6"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                      />
-                    </svg>
-                    <span>
-                      Skill {idx + 1} · Pattern: {baseSkill.patternLabel}
-                    </span>
+                    <span>Skill {idx + 1} (Choose 1 · each uses its own drawing pattern)</span>
                   </div>
                   <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
                     {vars.map((sv) => {
@@ -615,19 +766,35 @@ export const CharacterLoadoutPanel: React.FC<CharacterLoadoutPanelProps> = ({
                           }`}
                         >
                           <div className="flex items-center justify-between gap-2">
-                            <div className="min-w-0">
-                              <span className="font-bold text-xs">{sv.name}</span>
-                              <span
-                                className={`ml-1.5 font-mono-num text-[9.5px] ${
-                                  equipped ? 'text-white/75' : 'text-black/60'
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <svg
+                                viewBox="0 0 64 64"
+                                className={`w-4 h-4 shrink-0 border p-0.5 ${
+                                  equipped ? 'border-white/50 bg-black' : 'border-black/40 bg-white'
                                 }`}
+                                aria-hidden="true"
                               >
-                                {effInk} ink · {sv.cooldown}s
-                              </span>
+                                <path
+                                  d={sv.patternSvgPath}
+                                  fill="none"
+                                  stroke={equipped ? '#fff' : '#000'}
+                                  strokeWidth="6"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                />
+                              </svg>
+                              <div className="min-w-0 truncate">
+                                <span className="font-bold text-xs">{sv.name}</span>
+                                <span
+                                  className={`ml-1.5 font-mono-num text-[9.5px] ${
+                                    equipped ? 'text-white/75' : 'text-black/60'
+                                  }`}
+                                >
+                                  {sv.patternLabel} · {effInk} ink · {sv.cooldown}s
+                                </span>
+                              </div>
                             </div>
-                            {sv.planned ? (
-                              <span className="text-[9.5px] font-mono-num opacity-75 shrink-0">Planned</span>
-                            ) : !unlocked ? (
+                            {!unlocked ? (
                               <span className="flex items-center gap-0.5 font-mono-num text-[9.5px] shrink-0">
                                 <Lock className="w-3 h-3" /> Lv.{sv.unlockLevel}
                               </span>
@@ -725,12 +892,9 @@ export const CharacterLoadoutPanel: React.FC<CharacterLoadoutPanelProps> = ({
 
         {activeTab === 'challenges' && (
           <div className="flex flex-col gap-2">
-            {charChallenges.length === 0 && (
-              <div className="border border-dashed border-black p-3 text-[11px] text-black/70 leading-relaxed">
-                Character-specific challenges for {charDef.name} ({charDef.subtitle}) will unlock when their full kit is added. Matches still award mastery XP for wins, damage, and clashes.
-              </div>
-            )}
             {charChallenges.map((ch) => {
+              const reqLevel = ch.unlockLevel ?? 1;
+              const locked = prog.level < reqLevel;
               const done = prog.completedChallenges.includes(ch.id);
               const cur = done ? ch.target : Math.min(ch.target, prog.challengeProgress[ch.id] || 0);
               const pct = Math.min(100, (cur / ch.target) * 100);
@@ -738,17 +902,25 @@ export const CharacterLoadoutPanel: React.FC<CharacterLoadoutPanelProps> = ({
                 <div
                   key={ch.id}
                   className={`border-2 border-black p-2.5 flex flex-col gap-1.5 ${
-                    done ? 'bg-black text-white' : 'bg-white text-black'
+                    done
+                      ? 'bg-black text-white'
+                      : locked
+                      ? 'bg-white text-black opacity-60 border-dashed'
+                      : 'bg-white text-black'
                   }`}
                 >
                   <div className="flex items-baseline justify-between gap-2">
-                    <span className="font-bold text-xs">
-                      {ch.title}
-                      {done && <span className="ml-2 font-mono-num text-[9.5px]">· Completed</span>}
+                    <span className="font-bold text-xs flex items-center gap-1.5">
+                      {locked && <Lock className="w-3 h-3 shrink-0" />}
+                      <span>{ch.title}</span>
+                      {done && <span className="font-mono-num text-[9.5px]">· Completed</span>}
+                      {locked && <span className="font-mono-num text-[9.5px]">· Locked (Lv.{reqLevel})</span>}
                     </span>
                     <span className="font-mono-num text-[10px] shrink-0">
                       +{ch.xpReward} XP
-                      {ch.cosmeticReward ? ` · ${COSMETICS[ch.cosmeticReward].name}` : ''}
+                      {ch.cosmeticReward && COSMETICS[ch.cosmeticReward]
+                        ? ` · ${COSMETICS[ch.cosmeticReward].name}`
+                        : ''}
                     </span>
                   </div>
                   <p className={`text-[10.5px] ${done ? 'text-white/85' : 'text-black/75'}`}>{ch.desc}</p>
@@ -760,11 +932,11 @@ export const CharacterLoadoutPanel: React.FC<CharacterLoadoutPanelProps> = ({
                     >
                       <div
                         className={`h-full ${done ? 'bg-white' : 'bg-black'}`}
-                        style={{ width: `${pct}%` }}
+                        style={{ width: `${locked ? 0 : pct}%` }}
                       />
                     </div>
                     <span className="font-mono-num text-[10px] shrink-0">
-                      {cur}/{ch.target}
+                      {locked ? `Lv.${reqLevel}` : `${cur}/${ch.target}`}
                     </span>
                   </div>
                 </div>
@@ -776,10 +948,37 @@ export const CharacterLoadoutPanel: React.FC<CharacterLoadoutPanelProps> = ({
         {activeTab === 'cosmetics' && (
           <div className="flex flex-col sm:flex-row gap-3 items-start">
             <div className="flex flex-col items-center gap-1.5 shrink-0">
-              <FighterCosmeticPreview characterId={characterId} cosmetic={prog.equipped.cosmetic} />
+              <button
+                type="button"
+                onClick={() => {
+                  onUiSound?.('click');
+                  setPreviewExpanded(true);
+                }}
+                title="View fullscreen cosmetic preview"
+                className="relative group cursor-pointer"
+              >
+                <FighterCosmeticPreview characterId={characterId} cosmetic={prog.equipped.cosmetic} />
+                <span
+                  aria-hidden="true"
+                  className="absolute bottom-1 right-1 w-5 h-5 bg-white border border-black flex items-center justify-center group-hover:bg-black group-hover:text-white transition-colors"
+                >
+                  <Maximize2 className="w-3 h-3 stroke-[2.5]" />
+                </span>
+              </button>
               <div className="text-[10px] font-mono-num font-bold text-center">
                 {COSMETICS[prog.equipped.cosmetic].name}
               </div>
+              <button
+                type="button"
+                onClick={() => {
+                  onUiSound?.('click');
+                  setPreviewExpanded(true);
+                }}
+                className="ink-btn px-2 py-0.5 text-[9.5px] font-mono-num flex items-center gap-1 cursor-pointer"
+              >
+                <Maximize2 className="w-2.5 h-2.5" />
+                <span>Full Preview</span>
+              </button>
             </div>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-2 flex-1 w-full">
               {allCosmetics.map((cos) => {
@@ -796,7 +995,18 @@ export const CharacterLoadoutPanel: React.FC<CharacterLoadoutPanelProps> = ({
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
-                      <span className="font-bold text-xs">{cos.name}</span>
+                      <span className="font-bold text-xs truncate">
+                        {cos.name}
+                        {cos.category && (
+                          <span
+                            className={`ml-1.5 font-mono-num text-[9px] uppercase font-normal ${
+                              equipped ? 'text-white/65' : 'text-black/50'
+                            }`}
+                          >
+                            {cos.category}
+                          </span>
+                        )}
+                      </span>
                       {!unlocked ? (
                         <Lock className="w-3 h-3 shrink-0" />
                       ) : equipped ? (
@@ -818,6 +1028,46 @@ export const CharacterLoadoutPanel: React.FC<CharacterLoadoutPanelProps> = ({
           </div>
         )}
       </div>
+
+      {previewExpanded && (
+        <div
+          className="fixed inset-0 z-[100] bg-white flex flex-col items-center justify-center p-4 gap-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`${charDef.name} fullscreen cosmetic preview`}
+        >
+          <button
+            type="button"
+            onClick={() => {
+              onUiSound?.('click');
+              setPreviewExpanded(false);
+            }}
+            aria-label="Close fullscreen preview"
+            className="ink-btn fixed top-3 right-3 px-3 py-1.5 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+            style={{ boxShadow: '2px 2px 0px #000000' }}
+          >
+            <X className="w-4 h-4 stroke-[2.5]" />
+            <span>Close</span>
+          </button>
+          <div className="text-center">
+            <div className="font-display text-2xl sm:text-3xl leading-none">{charDef.name}</div>
+            <div className="mt-1 text-xs font-mono-num text-black/70">
+              {charDef.subtitle} · {COSMETICS[prog.equipped.cosmetic].name}
+              {COSMETICS[prog.equipped.cosmetic].category
+                ? ` (${COSMETICS[prog.equipped.cosmetic].category})`
+                : ''}
+            </div>
+          </div>
+          <FighterCosmeticPreview
+            characterId={characterId}
+            cosmetic={prog.equipped.cosmetic}
+            className="w-[min(62vw,280px)] h-[min(56dvh,336px)]"
+          />
+          <p className="max-w-md text-center text-xs text-black/75 leading-relaxed">
+            {COSMETICS[prog.equipped.cosmetic].desc}
+          </p>
+        </div>
+      )}
     </div>
   );
 };

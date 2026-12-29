@@ -7,7 +7,8 @@ export const PauseOverlay: React.FC<{
   onResume: () => void;
   onRestart: () => void;
   onMenu: () => void;
-}> = ({ onResume, onRestart, onMenu }) => (
+  isTournament?: boolean;
+}> = ({ onResume, onRestart, onMenu, isTournament = false }) => (
   <div className="fixed inset-0 z-40 bg-white/85 flex items-center justify-center p-4">
     <div
       className="bg-white border-4 border-black p-6 w-full max-w-[320px] flex flex-col gap-4 text-center"
@@ -22,31 +23,52 @@ export const PauseOverlay: React.FC<{
         >
           Resume Match
         </button>
-        <button
-          type="button"
-          onClick={onRestart}
-          className="ink-btn py-2 font-bold text-sm cursor-pointer"
-        >
-          Restart
-        </button>
+        {!isTournament && (
+          <button
+            type="button"
+            onClick={onRestart}
+            className="ink-btn py-2 font-bold text-sm cursor-pointer"
+          >
+            Restart
+          </button>
+        )}
         <button
           type="button"
           onClick={onMenu}
           className="ink-btn py-2 font-bold text-sm cursor-pointer"
         >
-          Main Menu
+          {isTournament ? 'Exit to Bracket' : 'Main Menu'}
         </button>
       </div>
     </div>
   </div>
 );
 
+export interface MatchTournamentInfo {
+  roundLabel: string;
+  isReplay: boolean;
+  status: 'active' | 'eliminated' | 'champion';
+  notes: string[];
+  currencyGained: number;
+}
+
 export const MatchResultOverlay: React.FC<{
   hud: HudSnapshot;
   rewardSummary?: MatchRewardSummary | null;
+  tournamentInfo?: MatchTournamentInfo | null;
+  onTournamentNext?: () => void;
+  onTournamentBracket?: () => void;
   onRematch: () => void;
   onMenu: () => void;
-}> = ({ hud, rewardSummary, onRematch, onMenu }) => {
+}> = ({
+  hud,
+  rewardSummary,
+  tournamentInfo,
+  onTournamentNext,
+  onTournamentBracket,
+  onRematch,
+  onMenu,
+}) => {
   const victory = hud.phase === 'VICTORY';
   const playerChar = CHARACTERS[hud.player.characterId];
   const oppChar = CHARACTERS[hud.opponent.characterId];
@@ -59,8 +81,18 @@ export const MatchResultOverlay: React.FC<{
         style={{ boxShadow: '6px 6px 0px #000000' }}
       >
         <div className="text-center border-b-2 border-black pb-2">
+          {tournamentInfo && (
+            <div className="text-[10px] font-mono-num uppercase tracking-wider font-bold mb-1">
+              Tournament · {tournamentInfo.roundLabel}
+              {tournamentInfo.isReplay ? ' (Replay)' : ''}
+            </div>
+          )}
           <h2 className="font-display text-3xl sm:text-4xl tracking-wider leading-none">
-            {victory ? 'VICTORY' : 'DEFEAT'}
+            {tournamentInfo?.status === 'champion'
+              ? 'CHAMPION!'
+              : victory
+              ? 'VICTORY'
+              : 'DEFEAT'}
           </h2>
           <p className="text-xs font-mono-num text-black/70 mt-1">
             {playerChar.name} ({playerChar.subtitle}) vs {oppChar.name} ({oppChar.subtitle}) · {secs}s
@@ -147,21 +179,67 @@ export const MatchResultOverlay: React.FC<{
           </div>
         )}
 
+        {tournamentInfo && tournamentInfo.notes.length > 0 && (
+          <div className="border-2 border-black p-2.5 flex flex-col gap-1 bg-neutral-50">
+            <div className="flex items-baseline justify-between text-[10.5px] font-mono-num font-bold uppercase">
+              <span>Tournament Rewards</span>
+              {tournamentInfo.currencyGained > 0 && (
+                <span>+{tournamentInfo.currencyGained} Ink Seals</span>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {tournamentInfo.notes.map((n, i) => (
+                <span
+                  key={i}
+                  className="border border-black/50 bg-white px-1.5 py-0.5 text-[9.5px] font-mono-num"
+                >
+                  {n}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="flex gap-2.5 pt-0.5">
-          <button
-            type="button"
-            onClick={onRematch}
-            className="ink-btn-solid flex-1 py-2 font-display text-base tracking-wide cursor-pointer"
-          >
-            REMATCH
-          </button>
-          <button
-            type="button"
-            onClick={onMenu}
-            className="ink-btn px-4 py-2 font-bold text-sm cursor-pointer"
-          >
-            Menu
-          </button>
+          {tournamentInfo ? (
+            <>
+              <button
+                type="button"
+                onClick={
+                  tournamentInfo.status === 'active' && onTournamentNext
+                    ? onTournamentNext
+                    : onTournamentBracket || onMenu
+                }
+                className="ink-btn-solid flex-1 py-2 font-display text-base tracking-wide cursor-pointer"
+              >
+                {tournamentInfo.status === 'active' ? 'NEXT ROUND' : 'VIEW BRACKET'}
+              </button>
+              <button
+                type="button"
+                onClick={onTournamentBracket || onMenu}
+                className="ink-btn px-4 py-2 font-bold text-sm cursor-pointer"
+              >
+                {tournamentInfo.status === 'active' ? 'Bracket' : 'Menu'}
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={onRematch}
+                className="ink-btn-solid flex-1 py-2 font-display text-base tracking-wide cursor-pointer"
+              >
+                REMATCH
+              </button>
+              <button
+                type="button"
+                onClick={onMenu}
+                className="ink-btn px-4 py-2 font-bold text-sm cursor-pointer"
+              >
+                Menu
+              </button>
+            </>
+          )}
         </div>
       </div>
     </div>

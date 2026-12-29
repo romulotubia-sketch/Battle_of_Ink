@@ -106,7 +106,71 @@ export type SkillId =
   | 'auto_shield'
   | 'acid_vial'
   | 'smoke_flask'
-  | 'adhesive_gel';
+  | 'adhesive_gel'
+  // Alt skills for Sharpshooter (Tala)
+  | 'rail_lance'
+  | 'split_ricochet'
+  | 'snare_mine_wire'
+  // Alt skills for Illusionist (Nico)
+  | 'twin_feint'
+  | 'mirror_dash'
+  | 'prism_veil'
+  // Alt skills for Chronomancer (Sabel)
+  | 'chrono_skip'
+  | 'time_bubble'
+  | 'rewind_bolt'
+  // Alt skills for Summoner (Ramon)
+  | 'alpha_hound'
+  | 'mortar_glyph'
+  | 'sentinel_swarm'
+  // Alt skills for Windcaller (Amihan)
+  | 'shear_gust'
+  | 'razor_gale'
+  | 'eye_vortex'
+  // Alt skills for Vanguard (Bayani)
+  | 'iron_parry'
+  | 'ram_vanguard'
+  | 'thorn_guard'
+  // Alt skills for Resonator (Lira)
+  | 'bass_wave'
+  | 'twin_chord'
+  | 'dissonant_ring'
+  // Alt skills for Tactician (Datu)
+  | 'war_zone'
+  | 'cross_wire'
+  | 'taunt_totem'
+  // Alt skills for Dreamweaver (Hiraya)
+  | 'sleep_wave'
+  | 'lucid_orb'
+  | 'phantom_flutter'
+  // Alt skills for Radiant (Sinag)
+  | 'solar_lance'
+  | 'nova_flash'
+  | 'sun_pane'
+  // Alt skills for Astralist (Bituin)
+  | 'twin_meteor'
+  | 'orbit_guard'
+  | 'star_weave'
+  // Alt skills for Trickster (Kislap)
+  | 'cluster_bomb'
+  | 'blink_toss'
+  | 'twin_snap'
+  // Alt skills for Spiritcaller (Diwa)
+  | 'twin_wisps'
+  | 'aegis_spirit'
+  | 'spirit_surge'
+  // Alt skills for Tideweaver (Agos)
+  | 'twin_current'
+  | 'whirlpool_pull'
+  | 'tidal_barrier'
+  // Alt skills for Artificer (Lakan)
+  | 'cluster_mine'
+  | 'rapid_repeater'
+  | 'overclock_node'
+  // Alt skills for Alchemist (Talaia)
+  | 'acid_stream'
+  | 'foam_burst'
+  | 'cluster_vial';
 export type UltimateId =
   | 'iron_citadel'
   | 'aegis_dome'
@@ -131,7 +195,24 @@ export type UltimateId =
   | 'spirit_chorus'
   | 'maelstrom_surge'
   | 'clockwork_barrage'
-  | 'magnum_opus';
+  | 'magnum_opus'
+  // Alt ultimates for the 16 heroes
+  | 'meteor_volley'
+  | 'phantom_parade'
+  | 'time_dilation'
+  | 'ink_legion'
+  | 'cyclone_barrage'
+  | 'citadel_breaker'
+  | 'symphony_burst'
+  | 'grand_ambush'
+  | 'lucid_eclipse'
+  | 'solar_corona'
+  | 'supernova_grid'
+  | 'jackpot_chaos'
+  | 'ancestral_choir'
+  | 'abyssal_surge'
+  | 'siege_factory'
+  | 'philosopher_blast';
 export type FighterTeam = 'player' | 'opponent';
 
 export interface Vec2 {
@@ -322,6 +403,16 @@ export interface FighterState {
   flowStateCharge: number;       // Agos continuous movement wave empowerment (0..1)
   lastAlchemySkill: string;      // Talaia previous alchemy skill for Reactive Ink alternation
   reactiveReady: boolean;        // Talaia boosted next reaction indicator
+  // Hiraya / Sinag / Bituin / Kislap bespoke combat states
+  reverieTimer: number;          // Hiraya Reverie buff after avoiding an attack
+  dreamVeilTimer: number;        // Hiraya Dream Veil visual distortion + homing disruption
+  dreamscapeTimer: number;       // Target afflicted by Hiraya Dreamscape projectile distortion
+  radiantFocusStacks: number;    // Sinag Bright Focus consecutive accurate hit stacks (0..4)
+  radiantFocusDecayTimer: number;// Decay timer before Bright Focus resets
+  orbitStarCooldown: number;     // Bituin passive Orbit star respawn timer
+  chaosCircuitTimer: number;     // Kislap Chaos Circuit rapid teleport timer
+  chaosCircuitStepTimer: number; // Next blink hop timer during Chaos Circuit
+  chaosCircuitHopsLeft: number;  // Remaining blinks during Chaos Circuit
 }
 
 export interface TimeHistorySample {
@@ -392,6 +483,15 @@ export interface Projectile {
   isDroplet?: boolean;
   isSpiritBolt?: boolean;
   isMechBolt?: boolean;
+  wanderingTurnLeft?: number;
+  wanderingTurnTimer?: number;
+  zigzagTurnsLeft?: number;
+  zigzagTimer?: number;
+  zigzagDir?: number;
+  isLightLance?: boolean;
+  isPrismBeam?: boolean;
+  isStarShot?: boolean;
+  isFlashBurst?: boolean;
   bubbleTimer?: number;
   bubbleCount?: number;
 }
@@ -670,6 +770,7 @@ export interface GravityWellEntity {
   spinAngle: number;
   chipPower?: boolean; // Void Singularity drains enemy projectile power
   isRepulse?: boolean;
+  isGravityStar?: boolean; // Bituin Gravity Star pulls nearby projectiles inward
 }
 
 export interface FrostFieldEntity {
@@ -783,7 +884,9 @@ export interface HudSkillSnapshot {
   slot: SkillSlotId;
   shortName: string;
   name: string;
+  pattern: SpecialPatternId;
   patternLabel: string;
+  patternHint: string;
   patternSvgPath: string;
   minInk: number;
   cooldown: number;
@@ -852,4 +955,104 @@ export interface MultiplayerTransport {
   sendDrawingPreview?(rawPoints: Vec2[], canvasWidth: number, canvasHeight: number): void;
   sendCancelDrawing?(): void;
   onRemoteState(cb: (state: unknown) => void): void;
+}
+
+export interface FalseGroundEntity {
+  id: number;
+  owner: FighterTeam;
+  pos: Vec3;
+  radius: number;
+  life: number;
+  maxLife: number;
+  empowered?: boolean;
+  triggeredBurst?: boolean;
+}
+
+export interface FalseIndicatorEntity {
+  id: number;
+  owner: FighterTeam;
+  pos: Vec3;
+  dirX: number;
+  dirZ: number;
+  radius: number;
+  life: number;
+  maxLife: number;
+  kind: 'circle' | 'line';
+}
+
+export interface FlashBurstEntity {
+  id: number;
+  owner: FighterTeam;
+  pos: Vec3;
+  radius: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface SolarBreakEntity {
+  id: number;
+  owner: FighterTeam;
+  pos: Vec3;
+  radius: number;
+  telegraphTimer: number;
+  telegraphMax: number;
+  activeTimer: number;
+  activeMax: number;
+  detonated: boolean;
+}
+
+export interface OrbitStarEntity {
+  id: number;
+  owner: FighterTeam;
+  kind: 'passive' | 'active' | 'formation';
+  angle: number;
+  orbitRadius: number;
+  orbitHeight: number;
+  launchTimer: number; // < 0 means defensive passive (does not auto-launch)
+  life: number;
+  maxLife: number;
+  hp: number;
+  hitFlashTimer: number;
+  groupId?: number;
+}
+
+export interface StarfallMarkEntity {
+  id: number;
+  owner: FighterTeam;
+  pos: Vec3;
+  radius: number;
+  delayTimer: number;
+  delayMax: number;
+  dropped: boolean;
+  life: number;
+  maxLife: number;
+}
+
+export interface BlinkTrailEntity {
+  id: number;
+  owner: FighterTeam;
+  characterId: CharacterId;
+  pos: Vec3;
+  movePhase: number;
+  life: number;
+  maxLife: number;
+}
+
+export interface SwapMarkEntity {
+  id: number;
+  owner: FighterTeam;
+  pos: Vec3;
+  life: number;
+  maxLife: number;
+  spinAngle: number;
+}
+
+export interface ChaosMarkerEntity {
+  id: number;
+  owner: FighterTeam;
+  pos: Vec3;
+  vel: Vec2;
+  orbitAngle: number;
+  life: number;
+  maxLife: number;
 }

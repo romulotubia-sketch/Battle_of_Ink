@@ -1,33 +1,30 @@
-import { CHARACTERS, CHARACTER_IDS } from './characters';
+import { CHARACTERS, CHARACTER_IDS, PATTERN_META } from './characters';
+import {
+  ALL_HERO_CHALLENGES,
+  ChallengeMetric,
+  CosmeticRenderStyle,
+  CosmeticSlotCategory,
+  EXTRA_ALT_SKILLS,
+  EXTRA_ALT_ULTIMATES,
+  EXTRA_COSMETICS_BY_ID,
+  EXTRA_MASTER_COSMETIC_BY_CHAR,
+  EXTRA_PASSIVES,
+  HERO_COSMETICS_LIST,
+} from './heroCatalog';
 import {
   CharacterId,
+  SkillDef,
   SkillId,
   SkillSlotId,
+  SpecialPatternId,
   UltimateId,
 } from './types';
 
-export type CosmeticId =
-  | 'none'
-  | 'shield_trim'
-  | 'smoke_scarf'
-  | 'ember_dots'
-  | 'sigil_halo'
-  | 'halo_crest'
-  | 'crown_bastion'
-  | 'twin_trails'
-  | 'orbit_runes'
-  | 'grand_orrery';
+export type { ChallengeMetric, CosmeticRenderStyle, CosmeticSlotCategory };
 
-export type PassiveVariationId =
-  | 'unbreakable'
-  | 'stalwart_guard'
-  | 'quick_reflexes'
-  | 'momentum_flow'
-  | 'elemental_mastery'
-  | 'quick_channel'
-  | 'efficient_casting'
-  | 'spell_weaver'
-  | `planned_passive_${CharacterId}`;
+export type CosmeticId = string;
+
+export type PassiveVariationId = string;
 
 export type SkillVariationId = SkillId;
 
@@ -53,6 +50,10 @@ export interface SkillVariationDef {
   desc: string;
   strength: string;
   weakness: string;
+  pattern: SpecialPatternId;
+  patternLabel: string;
+  patternHint: string;
+  patternSvgPath: string;
   planned?: boolean;
 }
 
@@ -70,20 +71,25 @@ export interface UltimateVariationDef {
 
 export interface CosmeticDef {
   id: CosmeticId;
+  characterId?: CharacterId;
+  category?: CosmeticSlotCategory;
   name: string;
   desc: string;
   unlockSource: string;
+  unlockLevel?: number;
+  renderStyle?: CosmeticRenderStyle;
 }
 
 export interface ChallengeDef {
   id: string;
   characterId: CharacterId;
-  metric: 'blocks' | 'evades' | 'elemental_hits' | 'clashes_won' | 'decoys_used' | 'anchor_hits' | 'gravity_bends' | 'chain_hits' | 'wins';
+  metric: ChallengeMetric;
   title: string;
   desc: string;
   target: number;
   xpReward: number;
   cosmeticReward?: CosmeticId;
+  unlockLevel?: number;
 }
 
 export interface CharacterLoadout {
@@ -133,6 +139,22 @@ export interface MatchProgressMetrics {
   anchorHits: number;
   gravityBends: number;
   chainHits: number;
+  ultimatesUsed?: number;
+  constructHits?: number;
+  trapHits?: number;
+  spiritBlocks?: number;
+  spiritLinks?: number;
+  windDisrupts?: number;
+  soundDisrupts?: number;
+  markHits?: number;
+  stasisCatches?: number;
+  alchemyReactions?: number;
+  waveHits?: number;
+  counterBlocks?: number;
+  bouncesHit?: number;
+  highInkHits?: number;
+  aerialHits?: number;
+  longRangeHits?: number;
 }
 
 export const MAX_MASTERY_LEVEL = 10;
@@ -156,30 +178,92 @@ export const MASTERY_MILESTONE_LABELS: Array<{ level: number; label: string }> =
   { level: 3, label: 'Alt Skill 2' },
   { level: 4, label: 'Alt Passive' },
   { level: 5, label: 'Alt Ultimate' },
-  { level: 6, label: 'Crest Halo' },
+  { level: 6, label: 'Ink Crest' },
   { level: 7, label: 'Alt Skill 3' },
+  { level: 8, label: 'Hand Cosmetic' },
   { level: 10, label: 'Master Cosmetic' },
 ];
 
 export const COSMETICS: Record<CosmeticId, CosmeticDef> = {
-  none: { id: 'none', name: 'Classic Ink', desc: 'Standard monochrome silhouette.', unlockSource: 'Default' },
-  shield_trim: { id: 'shield_trim', name: 'Iron Trim', desc: 'Double-ink crest lines above shoulders.', unlockSource: 'Guardian Challenge' },
-  smoke_scarf: { id: 'smoke_scarf', name: 'Ink Ribbon', desc: 'Long trailing ink ribbon behind head.', unlockSource: 'Assassin Challenge' },
-  ember_dots: { id: 'ember_dots', name: 'Spark Motes', desc: 'Tiny black spark motes orbiting cloak.', unlockSource: 'Elementalist Challenge' },
-  sigil_halo: { id: 'sigil_halo', name: 'Rune Ring', desc: 'Thin dashed drafting ring behind head.', unlockSource: 'Arcanist Challenge' },
-  halo_crest: { id: 'halo_crest', name: 'Ink Crest', desc: 'Bold geometric halo marking Mastery Lv.6.', unlockSource: 'Mastery Lv.6' },
-  crown_bastion: { id: 'crown_bastion', name: 'Bastion Crown', desc: 'Angular fortress crown around helm.', unlockSource: 'Guardian Lv.10' },
-  twin_trails: { id: 'twin_trails', name: 'Twin Shadows', desc: 'Twin curved ink horns and double scarf.', unlockSource: 'Assassin Lv.10' },
-  orbit_runes: { id: 'orbit_runes', name: 'Storm Halo', desc: 'Rotating elemental rune diamonds.', unlockSource: 'Elementalist Lv.10' },
-  grand_orrery: { id: 'grand_orrery', name: 'Grand Orrery', desc: 'Counter-rotating celestial ink rings.', unlockSource: 'Arcanist Lv.10' },
+  none: {
+    id: 'none',
+    name: 'Classic Ink',
+    desc: 'Standard monochrome silhouette.',
+    unlockSource: 'Default',
+  },
+  halo_crest: {
+    id: 'halo_crest',
+    name: 'Ink Crest',
+    desc: 'Bold geometric halo marking Mastery Lv.6.',
+    unlockSource: 'Mastery Lv.6',
+    unlockLevel: 6,
+    renderStyle: 'halo',
+  },
+  tournament_laurel: {
+    id: 'tournament_laurel',
+    name: 'Ink Laurel',
+    category: 'head',
+    desc: 'Tournament-exclusive woven monochrome laurel wreath.',
+    unlockSource: 'Tournament Semifinal Win',
+    renderStyle: 'halo',
+  },
+  tournament_crown: {
+    id: 'tournament_crown',
+    name: "Champion's Crown",
+    category: 'head',
+    desc: 'Tournament-exclusive bold 3-peak champion crown.',
+    unlockSource: 'Tournament Champion',
+    renderStyle: 'crown',
+  },
+  tournament_banner: {
+    id: 'tournament_banner',
+    name: "Victor's Ribbon",
+    category: 'back',
+    desc: 'Tournament-exclusive flowing champion ribbon.',
+    unlockSource: 'Win 2 Tournaments',
+    renderStyle: 'banner',
+  },
+  ...EXTRA_COSMETICS_BY_ID,
 };
 
+export { HERO_COSMETICS_LIST };
+
 export const MASTER_COSMETIC_BY_CHAR: Partial<Record<CharacterId, CosmeticId>> = {
-  guardian: 'crown_bastion',
-  assassin: 'twin_trails',
-  elementalist: 'orbit_runes',
-  arcanist: 'grand_orrery',
+  ...EXTRA_MASTER_COSMETIC_BY_CHAR,
 };
+
+export function getHeroCosmetics(cid: CharacterId, unlockedIds: CosmeticId[] = []): CosmeticDef[] {
+  const heroList = HERO_COSMETICS_LIST[cid] || [];
+  const out: CosmeticDef[] = [COSMETICS.none, COSMETICS.halo_crest, ...heroList];
+  const seen = new Set(out.map((c) => c.id));
+  for (const tId of ['tournament_laurel', 'tournament_crown', 'tournament_banner']) {
+    if (unlockedIds.includes(tId) && COSMETICS[tId] && !seen.has(tId)) {
+      out.push(COSMETICS[tId]);
+      seen.add(tId);
+    }
+  }
+  for (const id of unlockedIds) {
+    if (!seen.has(id) && COSMETICS[id]) {
+      out.push(COSMETICS[id]);
+      seen.add(id);
+    }
+  }
+  return out;
+}
+
+function withPatternMeta(
+  base: Omit<SkillVariationDef, 'pattern' | 'patternLabel' | 'patternHint' | 'patternSvgPath'>,
+  pattern: SpecialPatternId
+): SkillVariationDef {
+  const meta = PATTERN_META[pattern];
+  return {
+    ...base,
+    pattern,
+    patternLabel: meta.label,
+    patternHint: meta.hint,
+    patternSvgPath: meta.svg,
+  };
+}
 
 export const PASSIVE_VARIATIONS: Record<CharacterId, PassiveVariationDef[]> = {
   guardian: [
@@ -246,510 +330,463 @@ export const PASSIVE_VARIATIONS: Record<CharacterId, PassiveVariationDef[]> = {
       tradeoff: 'Full ink cost on special abilities.',
     },
   ],
-  sharpshooter: [
-    {
-      id: 'planned_passive_sharpshooter',
-      name: 'Deadeye Sight',
-      unlockLevel: 1,
-      desc: 'Unobstructed shots gain up to +30% bonus damage at long range.',
-      tradeoff: 'Requires clear sightline beyond 12u.',
-    },
-  ],
-  illusionist: [
-    {
-      id: 'planned_passive_illusionist',
-      name: 'False Tell',
-      unlockLevel: 1,
-      desc: 'Floating in-air previews subtly offset horizontally to mask launch angle.',
-      tradeoff: 'Masks preview angle only, not release travel line.',
-    },
-  ],
-  chronomancer: [
-    {
-      id: 'planned_passive_chronomancer',
-      name: 'Borrowed Time',
-      unlockLevel: 1,
-      desc: 'Winning a projectile clash trims 1.2s from active skill cooldowns.',
-      tradeoff: 'Triggers only on winning projectile clashes.',
-    },
-  ],
-  summoner: [
-    {
-      id: 'planned_passive_summoner',
-      name: 'Living Ink',
-      unlockLevel: 1,
-      desc: 'Ink constructs last +25% longer, have +20% HP, and scale with stroke weight.',
-      tradeoff: 'Summons still die to focused heavy spells.',
-    },
-  ],
-  windcaller: [
-    {
-      id: 'planned_passive_windcaller',
-      name: 'Tailwind',
-      unlockLevel: 1,
-      desc: 'Moving continuously gradually improves movement speed (up to +28%).',
-      tradeoff: 'Speed boost decays smoothly when you stop moving.',
-    },
-  ],
-  vanguard: [
-    {
-      id: 'planned_passive_vanguard',
-      name: 'Resolve',
-      unlockLevel: 1,
-      desc: 'Taking a hit briefly strengthens your next defensive action (4s).',
-      tradeoff: 'Active only right after absorbing damage.',
-    },
-  ],
-  resonator: [
-    {
-      id: 'planned_passive_resonator',
-      name: 'Harmonics',
-      unlockLevel: 1,
-      desc: 'Repeated hits build stacks (up to 3) strengthening your next resonance skill.',
-      tradeoff: 'Stacks reset after empowering a resonance skill.',
-    },
-  ],
-  tactician: [
-    {
-      id: 'planned_passive_tactician',
-      name: 'Battlefield Insight',
-      unlockLevel: 1,
-      desc: 'Reveals nearby enemy traps & constructs (+20% bonus damage against them).',
-      tradeoff: 'Utility passive with no direct hero HP boost.',
-    },
-  ],
-  spiritcaller: [
-    {
-      id: 'planned_passive_spiritcaller',
-      name: 'Spirit Guard',
-      unlockLevel: 1,
-      desc: 'A small spirit periodically (6.5s) absorbs up to 10 incoming projectile power.',
-      tradeoff: 'Recharges over time after blocking a hit.',
-    },
-  ],
-  tideweaver: [
-    {
-      id: 'planned_passive_tideweaver',
-      name: 'Flow State',
-      unlockLevel: 1,
-      desc: 'Consecutive movement without stopping empowers your next wave attack (+22%).',
-      tradeoff: 'Charge decays smoothly when standing still.',
-    },
-  ],
-  artificer: [
-    {
-      id: 'planned_passive_artificer',
-      name: 'Craftsmanship',
-      unlockLevel: 1,
-      desc: 'Deployed mechanisms gain +35% durability (HP) and +20% active duration.',
-      tradeoff: 'Applies only to deployed devices, not freehand shots.',
-    },
-  ],
-  alchemist: [
-    {
-      id: 'planned_passive_alchemist',
-      name: 'Reactive Ink',
-      unlockLevel: 1,
-      desc: 'Alternating between different attacks strengthens the next reaction effect (+18%).',
-      tradeoff: 'Repeating the exact same spell gives no bonus.',
-    },
-  ],
-  ...Object.fromEntries(
-    CHARACTER_IDS.filter((cid) => CHARACTERS[cid].abilityStatus === 'planned').map((cid) => {
-      const def = CHARACTERS[cid];
-      return [
-        cid,
-        [
-          {
-            id: `planned_passive_${cid}` as PassiveVariationId,
-            name: def.passiveName,
-            unlockLevel: 1,
-            desc: def.passiveDesc,
-            tradeoff: 'Freehand ink combat & stat profile active; passive effect planned.',
-            planned: true,
-          },
-        ],
-      ];
-    })
-  ),
-} as Record<CharacterId, PassiveVariationDef[]>;
+  ...EXTRA_PASSIVES,
+};
+
+function buildExtraHeroSkills(
+  cid: Exclude<CharacterId, 'guardian' | 'assassin' | 'elementalist' | 'arcanist'>
+): Record<SkillSlotId, SkillVariationDef[]> {
+  const def = CHARACTERS[cid];
+  const alts = EXTRA_ALT_SKILLS[cid];
+  const mapSlot = (idx: 0 | 1 | 2): SkillVariationDef[] => {
+    const sk = def.skills[idx];
+    const alt = alts[idx];
+    return [
+      withPatternMeta(
+        {
+          id: sk.id,
+          slot: sk.slot,
+          name: sk.name,
+          shortName: sk.shortName,
+          unlockLevel: 1,
+          minInk: sk.minInk,
+          cooldown: sk.cooldown,
+          desc: sk.desc,
+          strength: `Signature ${sk.shortName} playstyle.`,
+          weakness: sk.tradeoff,
+        },
+        sk.pattern
+      ),
+      withPatternMeta(
+        {
+          id: alt.id,
+          slot: alt.slot,
+          name: alt.name,
+          shortName: alt.shortName,
+          unlockLevel: alt.unlockLevel,
+          minInk: alt.minInk,
+          cooldown: alt.cooldown,
+          desc: alt.desc,
+          strength: alt.strength,
+          weakness: alt.weakness,
+        },
+        alt.pattern
+      ),
+    ];
+  };
+  return { skill1: mapSlot(0), skill2: mapSlot(1), skill3: mapSlot(2) };
+}
 
 export const SKILL_VARIATIONS: Record<CharacterId, Record<SkillSlotId, SkillVariationDef[]>> = {
   guardian: {
     skill1: [
-      {
-        id: 'aegis_wall',
-        slot: 'skill1',
-        name: 'Aegis Wall',
-        shortName: 'Wall',
-        unlockLevel: 1,
-        minInk: 18,
-        cooldown: 8.0,
-        desc: 'Temporary shield wall (4.5s, 75 HP) blocking all projectiles.',
-        strength: 'Longer duration and higher wall durability.',
-        weakness: 'Blocks your own outgoing attacks.',
-      },
-      {
-        id: 'reflective_wall',
-        slot: 'skill1',
-        name: 'Reflective Wall',
-        shortName: 'Reflect',
-        unlockLevel: 2,
-        minInk: 20,
-        cooldown: 8.5,
-        desc: 'Shorter barrier (2.9s, 50 HP) that reflects weaker shots (<=26 PWR).',
-        strength: 'Bounces weak incoming spells straight back.',
-        weakness: 'Shorter duration; heavy shots shatter it faster.',
-      },
+      withPatternMeta(
+        {
+          id: 'aegis_wall',
+          slot: 'skill1',
+          name: 'Aegis Wall',
+          shortName: 'Wall',
+          unlockLevel: 1,
+          minInk: 18,
+          cooldown: 8.0,
+          desc: 'Temporary shield wall (4.5s, 75 HP) blocking all projectiles.',
+          strength: 'Longer duration and higher wall durability.',
+          weakness: 'Blocks your own outgoing attacks.',
+        },
+        'box'
+      ),
+      withPatternMeta(
+        {
+          id: 'reflective_wall',
+          slot: 'skill1',
+          name: 'Reflective Wall',
+          shortName: 'Reflect',
+          unlockLevel: 2,
+          minInk: 20,
+          cooldown: 8.5,
+          desc: 'Shorter barrier (2.9s, 50 HP) that reflects weaker shots (<=26 PWR).',
+          strength: 'Bounces weak incoming spells straight back.',
+          weakness: 'Shorter duration; heavy shots shatter it faster.',
+        },
+        'box'
+      ),
     ],
     skill2: [
-      {
-        id: 'fortress_shot',
-        slot: 'skill2',
-        name: 'Fortress Shot',
-        shortName: 'Fortress',
-        unlockLevel: 1,
-        minInk: 20,
-        cooldown: 6.0,
-        desc: 'Heavy high-clash projectile (1.85× clash power).',
-        strength: 'Dominates head-on clashes and breaks crates.',
-        weakness: 'Slow travel speed, easier to dodge.',
-      },
-      {
-        id: 'bastion_spike',
-        slot: 'skill2',
-        name: 'Bastion Spike',
-        shortName: 'Spike',
-        unlockLevel: 3,
-        minInk: 20,
-        cooldown: 6.2,
-        desc: 'Faster armored lance that pierces 1 weaker spell.',
-        strength: 'Reaches targets quicker and ignores weak intercepts.',
-        weakness: 'Lower clash power (1.2×) and smaller hitbox.',
-      },
+      withPatternMeta(
+        {
+          id: 'fortress_shot',
+          slot: 'skill2',
+          name: 'Fortress Shot',
+          shortName: 'Fortress',
+          unlockLevel: 1,
+          minInk: 20,
+          cooldown: 6.0,
+          desc: 'Heavy high-clash projectile (1.85× clash power).',
+          strength: 'Dominates head-on clashes and breaks crates.',
+          weakness: 'Slow travel speed, easier to dodge.',
+        },
+        'diamond'
+      ),
+      withPatternMeta(
+        {
+          id: 'bastion_spike',
+          slot: 'skill2',
+          name: 'Bastion Spike',
+          shortName: 'Spike',
+          unlockLevel: 3,
+          minInk: 20,
+          cooldown: 6.2,
+          desc: 'Faster armored lance that pierces 1 weaker spell.',
+          strength: 'Reaches targets quicker and ignores weak intercepts.',
+          weakness: 'Lower clash power (1.2×) and smaller hitbox.',
+        },
+        'diamond'
+      ),
     ],
     skill3: [
-      {
-        id: 'ground_anchor',
-        slot: 'skill3',
-        name: 'Ground Anchor',
-        shortName: 'Anchor',
-        unlockLevel: 1,
-        minInk: 16,
-        cooldown: 9.0,
-        desc: 'Reduces all incoming damage by 45% for 3.8s.',
-        strength: 'Strongest damage mitigation.',
-        weakness: '55% slower movement and disables dash.',
-      },
-      {
-        id: 'iron_brace',
-        slot: 'skill3',
-        name: 'Iron Brace',
-        shortName: 'Brace',
-        unlockLevel: 7,
-        minInk: 16,
-        cooldown: 8.0,
-        desc: 'Mobile guard (2.4s, 32% dmg reduction) keeping dash enabled.',
-        strength: 'Stay agile and dash while braced.',
-        weakness: 'Shorter window and weaker mitigation.',
-      },
+      withPatternMeta(
+        {
+          id: 'ground_anchor',
+          slot: 'skill3',
+          name: 'Ground Anchor',
+          shortName: 'Anchor',
+          unlockLevel: 1,
+          minInk: 16,
+          cooldown: 9.0,
+          desc: 'Reduces all incoming damage by 45% for 3.8s.',
+          strength: 'Strongest damage mitigation.',
+          weakness: '55% slower movement and disables dash.',
+        },
+        'vshape'
+      ),
+      withPatternMeta(
+        {
+          id: 'iron_brace',
+          slot: 'skill3',
+          name: 'Iron Brace',
+          shortName: 'Brace',
+          unlockLevel: 7,
+          minInk: 16,
+          cooldown: 8.0,
+          desc: 'Mobile guard (2.4s, 32% dmg reduction) keeping dash enabled.',
+          strength: 'Stay agile and dash while braced.',
+          weakness: 'Shorter window and weaker mitigation.',
+        },
+        'vshape'
+      ),
     ],
   },
   assassin: {
     skill1: [
-      {
-        id: 'shadow_dash',
-        slot: 'skill1',
-        name: 'Shadow Dash',
-        shortName: 'Sh. Dash',
-        unlockLevel: 1,
-        minInk: 14,
-        cooldown: 5.5,
-        desc: 'Long rapid dash leaving dark afterimages.',
-        strength: 'Covers maximum escape distance.',
-        weakness: 'Prevents attacking during the dash.',
-      },
-      {
-        id: 'blink_step',
-        slot: 'skill1',
-        name: 'Blink Step',
-        shortName: 'Blink',
-        unlockLevel: 3,
-        minInk: 14,
-        cooldown: 4.2,
-        desc: 'Quick compact hop-dash with faster cooldown.',
-        strength: 'Available much more often for dodging.',
-        weakness: 'Shorter burst distance; brief attack lock.',
-      },
+      withPatternMeta(
+        {
+          id: 'shadow_dash',
+          slot: 'skill1',
+          name: 'Shadow Dash',
+          shortName: 'Sh. Dash',
+          unlockLevel: 1,
+          minInk: 14,
+          cooldown: 5.5,
+          desc: 'Long rapid dash leaving dark afterimages.',
+          strength: 'Covers maximum escape distance.',
+          weakness: 'Prevents attacking during the dash.',
+        },
+        'zslash'
+      ),
+      withPatternMeta(
+        {
+          id: 'blink_step',
+          slot: 'skill1',
+          name: 'Blink Step',
+          shortName: 'Blink',
+          unlockLevel: 3,
+          minInk: 14,
+          cooldown: 4.2,
+          desc: 'Quick compact hop-dash with faster cooldown.',
+          strength: 'Available much more often for dodging.',
+          weakness: 'Shorter burst distance; brief attack lock.',
+        },
+        'zslash'
+      ),
     ],
     skill2: [
-      {
-        id: 'phantom_strike',
-        slot: 'skill2',
-        name: 'Phantom Strike',
-        shortName: 'Phantom',
-        unlockLevel: 1,
-        minInk: 14,
-        cooldown: 4.5,
-        desc: 'Single ultra-fast razor projectile (1.85× speed).',
-        strength: 'Highest single-shot speed and pressure.',
-        weakness: 'Lower individual damage and clash power.',
-      },
-      {
-        id: 'twin_phantom',
-        slot: 'skill2',
-        name: 'Twin Phantom',
-        shortName: 'Twin',
-        unlockLevel: 2,
-        minInk: 16,
-        cooldown: 5.0,
-        desc: 'Fires two angled fast blades (0.58× power each).',
-        strength: 'Harder to sidestep; breaks decoys and crates.',
-        weakness: 'Slightly slower and weaker per projectile.',
-      },
+      withPatternMeta(
+        {
+          id: 'phantom_strike',
+          slot: 'skill2',
+          name: 'Phantom Strike',
+          shortName: 'Phantom',
+          unlockLevel: 1,
+          minInk: 14,
+          cooldown: 4.5,
+          desc: 'Single ultra-fast razor projectile (1.85× speed).',
+          strength: 'Highest single-shot speed and pressure.',
+          weakness: 'Lower individual damage and clash power.',
+        },
+        'caret'
+      ),
+      withPatternMeta(
+        {
+          id: 'twin_phantom',
+          slot: 'skill2',
+          name: 'Twin Phantom',
+          shortName: 'Twin',
+          unlockLevel: 2,
+          minInk: 16,
+          cooldown: 5.0,
+          desc: 'Fires two angled fast blades (0.58× power each).',
+          strength: 'Harder to sidestep; breaks decoys and crates.',
+          weakness: 'Slightly slower and weaker per projectile.',
+        },
+        'caret'
+      ),
     ],
     skill3: [
-      {
-        id: 'afterimage',
-        slot: 'skill3',
-        name: 'Afterimage',
-        shortName: 'Decoy',
-        unlockLevel: 1,
-        minInk: 18,
-        cooldown: 10.0,
-        desc: 'Spawns 1 decoy (5.0s) that distracts enemy targeting.',
-        strength: 'Lasts longer to waste opponent ink.',
-        weakness: 'Deals zero damage; breaks in 1 hit.',
-      },
-      {
-        id: 'mirror_mirage',
-        slot: 'skill3',
-        name: 'Mirror Mirage',
-        shortName: 'Mirage',
-        unlockLevel: 7,
-        minInk: 20,
-        cooldown: 10.5,
-        desc: 'Summons 2 brief flank decoys (3.2s each).',
-        strength: 'Creates wider confusion on both flanks.',
-        weakness: 'Shorter duration and slightly higher cost.',
-      },
+      withPatternMeta(
+        {
+          id: 'afterimage',
+          slot: 'skill3',
+          name: 'Afterimage',
+          shortName: 'Decoy',
+          unlockLevel: 1,
+          minInk: 18,
+          cooldown: 10.0,
+          desc: 'Spawns 1 decoy (5.0s) that distracts enemy targeting.',
+          strength: 'Lasts longer to waste opponent ink.',
+          weakness: 'Deals zero damage; breaks in 1 hit.',
+        },
+        'circle'
+      ),
+      withPatternMeta(
+        {
+          id: 'mirror_mirage',
+          slot: 'skill3',
+          name: 'Mirror Mirage',
+          shortName: 'Mirage',
+          unlockLevel: 7,
+          minInk: 20,
+          cooldown: 10.5,
+          desc: 'Summons 2 brief flank decoys (3.2s each).',
+          strength: 'Creates wider confusion on both flanks.',
+          weakness: 'Shorter duration and slightly higher cost.',
+        },
+        'circle'
+      ),
     ],
   },
   elementalist: {
     skill1: [
-      {
-        id: 'flame_burst',
-        slot: 'skill1',
-        name: 'Flame Burst',
-        shortName: 'Flame',
-        unlockLevel: 1,
-        minInk: 20,
-        cooldown: 6.5,
-        desc: 'Single explosive orb creating a large blast on impact.',
-        strength: 'Wide splash damage on hit or cover impact.',
-        weakness: 'Can be intercepted before reaching target.',
-      },
-      {
-        id: 'ember_volley',
-        slot: 'skill1',
-        name: 'Ember Volley',
-        shortName: 'Embers',
-        unlockLevel: 3,
-        minInk: 22,
-        cooldown: 7.0,
-        desc: 'Launches 2 smaller explosive embers side by side.',
-        strength: 'Harder to intercept both with one clash.',
-        weakness: 'Smaller blast radius and power per ember.',
-      },
+      withPatternMeta(
+        {
+          id: 'flame_burst',
+          slot: 'skill1',
+          name: 'Flame Burst',
+          shortName: 'Flame',
+          unlockLevel: 1,
+          minInk: 20,
+          cooldown: 6.5,
+          desc: 'Single explosive orb creating a large blast on impact.',
+          strength: 'Wide splash damage on hit or cover impact.',
+          weakness: 'Can be intercepted before reaching target.',
+        },
+        'circle'
+      ),
+      withPatternMeta(
+        {
+          id: 'ember_volley',
+          slot: 'skill1',
+          name: 'Ember Volley',
+          shortName: 'Embers',
+          unlockLevel: 3,
+          minInk: 22,
+          cooldown: 7.0,
+          desc: 'Launches 2 smaller explosive embers side by side.',
+          strength: 'Harder to intercept both with one clash.',
+          weakness: 'Smaller blast radius and power per ember.',
+        },
+        'circle'
+      ),
     ],
     skill2: [
-      {
-        id: 'frost_bind',
-        slot: 'skill2',
-        name: 'Frost Bind',
-        shortName: 'Frost',
-        unlockLevel: 1,
-        minInk: 16,
-        cooldown: 7.5,
-        desc: 'Crystal bolt that slows opponent on hit (2.8s).',
-        strength: 'Fast targeted single-enemy control.',
-        weakness: 'Low direct damage; single target only.',
-      },
-      {
-        id: 'frost_field',
-        slot: 'skill2',
-        name: 'Frost Field',
-        shortName: 'Field',
-        unlockLevel: 2,
-        minInk: 20,
-        cooldown: 8.5,
-        desc: 'Creates a chilled ground area (4.2s) slowing enemies inside.',
-        strength: 'Zone control that cannot be clashed mid-flight.',
-        weakness: 'Enemies can dash out; minimal tick damage.',
-      },
+      withPatternMeta(
+        {
+          id: 'frost_bind',
+          slot: 'skill2',
+          name: 'Frost Bind',
+          shortName: 'Frost',
+          unlockLevel: 1,
+          minInk: 16,
+          cooldown: 7.5,
+          desc: 'Crystal bolt that slows opponent on hit (2.8s).',
+          strength: 'Fast targeted single-enemy control.',
+          weakness: 'Low direct damage; single target only.',
+        },
+        'triangle'
+      ),
+      withPatternMeta(
+        {
+          id: 'frost_field',
+          slot: 'skill2',
+          name: 'Frost Field',
+          shortName: 'Field',
+          unlockLevel: 2,
+          minInk: 20,
+          cooldown: 8.5,
+          desc: 'Creates a chilled ground area (4.2s) slowing enemies inside.',
+          strength: 'Zone control that cannot be clashed mid-flight.',
+          weakness: 'Enemies can dash out; minimal tick damage.',
+        },
+        'triangle'
+      ),
     ],
     skill3: [
-      {
-        id: 'thunder_arc',
-        slot: 'skill3',
-        name: 'Thunder Arc',
-        shortName: 'Thunder',
-        unlockLevel: 1,
-        minInk: 18,
-        cooldown: 6.0,
-        desc: 'Fast bolt chaining lightning to nearby targets/crates.',
-        strength: 'Long-range instant threat and multi-target chain.',
-        weakness: 'Damage drops off at long range.',
-      },
-      {
-        id: 'static_pulse',
-        slot: 'skill3',
-        name: 'Static Pulse',
-        shortName: 'Pulse',
-        unlockLevel: 7,
-        minInk: 18,
-        cooldown: 6.5,
-        desc: 'Close-range electric ring (6.5u) hitting nearby foes & crates.',
-        strength: 'Punishes close flanking; cannot be intercepted.',
-        weakness: 'Limited range around caster.',
-      },
+      withPatternMeta(
+        {
+          id: 'thunder_arc',
+          slot: 'skill3',
+          name: 'Thunder Arc',
+          shortName: 'Thunder',
+          unlockLevel: 1,
+          minInk: 18,
+          cooldown: 6.0,
+          desc: 'Fast bolt chaining lightning to nearby targets/crates.',
+          strength: 'Long-range instant threat and multi-target chain.',
+          weakness: 'Damage drops off at long range.',
+        },
+        'zslash'
+      ),
+      withPatternMeta(
+        {
+          id: 'static_pulse',
+          slot: 'skill3',
+          name: 'Static Pulse',
+          shortName: 'Pulse',
+          unlockLevel: 7,
+          minInk: 18,
+          cooldown: 6.5,
+          desc: 'Close-range electric ring (6.5u) hitting nearby foes & crates.',
+          strength: 'Punishes close flanking; cannot be intercepted.',
+          weakness: 'Limited range around caster.',
+        },
+        'zslash'
+      ),
     ],
   },
   arcanist: {
     skill1: [
-      {
-        id: 'piercing_sigil',
-        slot: 'skill1',
-        name: 'Piercing Sigil',
-        shortName: 'Pierce',
-        unlockLevel: 1,
-        minInk: 18,
-        cooldown: 6.0,
-        desc: 'Passes through up to 2 weaker opposing projectiles.',
-        strength: 'Cuts straight through small spam attacks.',
-        weakness: 'Reduced direct character damage (72%).',
-      },
-      {
-        id: 'seeking_sigils',
-        slot: 'skill1',
-        name: 'Seeking Sigils',
-        shortName: 'Seek',
-        unlockLevel: 2,
-        minInk: 20,
-        cooldown: 6.5,
-        desc: 'Launches 2 slow sigils that gradually curve toward target.',
-        strength: 'Pressures strafing and evasive opponents.',
-        weakness: 'Travels slowly; easy to block or clash.',
-      },
+      withPatternMeta(
+        {
+          id: 'piercing_sigil',
+          slot: 'skill1',
+          name: 'Piercing Sigil',
+          shortName: 'Pierce',
+          unlockLevel: 1,
+          minInk: 18,
+          cooldown: 6.0,
+          desc: 'Passes through up to 2 weaker opposing projectiles.',
+          strength: 'Cuts straight through small spam attacks.',
+          weakness: 'Reduced direct character damage (72%).',
+        },
+        'circle'
+      ),
+      withPatternMeta(
+        {
+          id: 'seeking_sigils',
+          slot: 'skill1',
+          name: 'Seeking Sigils',
+          shortName: 'Seek',
+          unlockLevel: 2,
+          minInk: 20,
+          cooldown: 6.5,
+          desc: 'Launches 2 slow sigils that gradually curve toward target.',
+          strength: 'Pressures strafing and evasive opponents.',
+          weakness: 'Travels slowly; easy to block or clash.',
+        },
+        'circle'
+      ),
     ],
     skill2: [
-      {
-        id: 'split_shot',
-        slot: 'skill2',
-        name: 'Split Shot',
-        shortName: 'Split',
-        unlockLevel: 1,
-        minInk: 20,
-        cooldown: 6.5,
-        desc: 'Splits mid-flight into 3 wide fanned projectiles.',
-        strength: 'Covers wide lateral escape lanes.',
-        weakness: 'Each bolt has reduced power (46%).',
-      },
-      {
-        id: 'focus_prism',
-        slot: 'skill2',
-        name: 'Focus Prism',
-        shortName: 'Prism',
-        unlockLevel: 3,
-        minInk: 20,
-        cooldown: 6.8,
-        desc: 'Splits into a tight fast 3-bolt lance (±6° spread).',
-        strength: 'Higher speed and tighter focused pressure.',
-        weakness: 'Narrow coverage; easier to dodge sideways.',
-      },
+      withPatternMeta(
+        {
+          id: 'split_shot',
+          slot: 'skill2',
+          name: 'Split Shot',
+          shortName: 'Split',
+          unlockLevel: 1,
+          minInk: 20,
+          cooldown: 6.5,
+          desc: 'Splits mid-flight into 3 wide fanned projectiles.',
+          strength: 'Covers wide lateral escape lanes.',
+          weakness: 'Each bolt has reduced power (46%).',
+        },
+        'triangle'
+      ),
+      withPatternMeta(
+        {
+          id: 'focus_prism',
+          slot: 'skill2',
+          name: 'Focus Prism',
+          shortName: 'Prism',
+          unlockLevel: 3,
+          minInk: 20,
+          cooldown: 6.8,
+          desc: 'Splits into a tight fast 3-bolt lance (±6° spread).',
+          strength: 'Higher speed and tighter focused pressure.',
+          weakness: 'Narrow coverage; easier to dodge sideways.',
+        },
+        'triangle'
+      ),
     ],
     skill3: [
-      {
-        id: 'gravity_well',
-        slot: 'skill3',
-        name: 'Gravity Well',
-        shortName: 'Gravity',
-        unlockLevel: 1,
-        minInk: 22,
-        cooldown: 9.5,
-        desc: 'Vortex (3.8s) pulling nearby projectiles inward.',
-        strength: 'Disrupts enemy aim and bends incoming arcs.',
-        weakness: 'Deals zero direct damage.',
-      },
-      {
-        id: 'repulse_field',
-        slot: 'skill3',
-        name: 'Repulse Field',
-        shortName: 'Repulse',
-        unlockLevel: 7,
-        minInk: 22,
-        cooldown: 9.5,
-        desc: 'Deflection field (3.2s) pushing enemy projectiles outward.',
-        strength: 'Safely parts incoming shots away from you.',
-        weakness: 'Zero damage; does not pull shots together.',
-      },
+      withPatternMeta(
+        {
+          id: 'gravity_well',
+          slot: 'skill3',
+          name: 'Gravity Well',
+          shortName: 'Gravity',
+          unlockLevel: 1,
+          minInk: 22,
+          cooldown: 9.5,
+          desc: 'Vortex (3.8s) pulling nearby projectiles inward.',
+          strength: 'Disrupts enemy aim and bends incoming arcs.',
+          weakness: 'Deals zero direct damage.',
+        },
+        'spiral'
+      ),
+      withPatternMeta(
+        {
+          id: 'repulse_field',
+          slot: 'skill3',
+          name: 'Repulse Field',
+          shortName: 'Repulse',
+          unlockLevel: 7,
+          minInk: 22,
+          cooldown: 9.5,
+          desc: 'Deflection field (3.2s) pushing enemy projectiles outward.',
+          strength: 'Safely parts incoming shots away from you.',
+          weakness: 'Zero damage; does not pull shots together.',
+        },
+        'spiral'
+      ),
     ],
   },
-  ...Object.fromEntries(
-    (['sharpshooter', 'illusionist', 'chronomancer', 'summoner', 'windcaller', 'vanguard', 'resonator', 'tactician', 'spiritcaller', 'tideweaver', 'artificer', 'alchemist'] as CharacterId[]).map((cid) => {
-      const def = CHARACTERS[cid];
-      const mapSlot = (idx: 0 | 1 | 2): SkillVariationDef[] => {
-        const sk = def.skills[idx];
-        return [
-          {
-            id: sk.id,
-            slot: sk.slot,
-            name: sk.name,
-            shortName: sk.shortName,
-            unlockLevel: 1,
-            minInk: sk.minInk,
-            cooldown: sk.cooldown,
-            desc: sk.desc,
-            strength: sk.name + ' active combat kit.',
-            weakness: sk.tradeoff,
-          },
-        ];
-      };
-      return [cid, { skill1: mapSlot(0), skill2: mapSlot(1), skill3: mapSlot(2) }];
-    })
-  ),
-  ...Object.fromEntries(
-    CHARACTER_IDS.filter((cid) => CHARACTERS[cid].abilityStatus === 'planned').map((cid) => {
-      const def = CHARACTERS[cid];
-      const mapSlot = (idx: 0 | 1 | 2): SkillVariationDef[] => {
-        const sk = def.skills[idx];
-        return [
-          {
-            id: sk.id,
-            slot: sk.slot,
-            name: sk.name,
-            shortName: sk.shortName,
-            unlockLevel: 1,
-            minInk: sk.minInk,
-            cooldown: sk.cooldown,
-            desc: sk.desc,
-            strength: 'Planned pattern-activated skill blueprint.',
-            weakness: sk.tradeoff,
-            planned: true,
-          },
-        ];
-      };
-      return [
-        cid,
-        {
-          skill1: mapSlot(0),
-          skill2: mapSlot(1),
-          skill3: mapSlot(2),
-        },
-      ];
-    })
-  ),
-} as Record<CharacterId, Record<SkillSlotId, SkillVariationDef[]>>;
+  sharpshooter: buildExtraHeroSkills('sharpshooter'),
+  illusionist: buildExtraHeroSkills('illusionist'),
+  chronomancer: buildExtraHeroSkills('chronomancer'),
+  summoner: buildExtraHeroSkills('summoner'),
+  windcaller: buildExtraHeroSkills('windcaller'),
+  vanguard: buildExtraHeroSkills('vanguard'),
+  resonator: buildExtraHeroSkills('resonator'),
+  tactician: buildExtraHeroSkills('tactician'),
+  dreamweaver: buildExtraHeroSkills('dreamweaver'),
+  radiant: buildExtraHeroSkills('radiant'),
+  astralist: buildExtraHeroSkills('astralist'),
+  trickster: buildExtraHeroSkills('trickster'),
+  spiritcaller: buildExtraHeroSkills('spiritcaller'),
+  tideweaver: buildExtraHeroSkills('tideweaver'),
+  artificer: buildExtraHeroSkills('artificer'),
+  alchemist: buildExtraHeroSkills('alchemist'),
+};
 
 export const ULTIMATE_VARIATIONS: Record<CharacterId, UltimateVariationDef[]> = {
   guardian: [
@@ -841,8 +878,9 @@ export const ULTIMATE_VARIATIONS: Record<CharacterId, UltimateVariationDef[]> = 
     },
   ],
   ...Object.fromEntries(
-    (['sharpshooter', 'illusionist', 'chronomancer', 'summoner', 'windcaller', 'vanguard', 'resonator', 'tactician', 'spiritcaller', 'tideweaver', 'artificer', 'alchemist'] as CharacterId[]).map((cid) => {
+    (Object.keys(EXTRA_ALT_ULTIMATES) as Array<keyof typeof EXTRA_ALT_ULTIMATES>).map((cid) => {
       const ult = CHARACTERS[cid].ultimate;
+      const alt = EXTRA_ALT_ULTIMATES[cid];
       return [
         cid,
         [
@@ -853,29 +891,18 @@ export const ULTIMATE_VARIATIONS: Record<CharacterId, UltimateVariationDef[]> = 
             inkCost: ult.inkCost,
             cooldown: ult.cooldown,
             desc: ult.desc,
-            strength: ult.name + ' signature ultimate.',
+            strength: `Signature ${ult.name} ultimate.`,
             weakness: ult.tradeoff,
           },
-        ],
-      ];
-    })
-  ),
-  ...Object.fromEntries(
-    CHARACTER_IDS.filter((cid) => CHARACTERS[cid].abilityStatus === 'planned').map((cid) => {
-      const ult = CHARACTERS[cid].ultimate;
-      return [
-        cid,
-        [
           {
-            id: ult.id,
-            name: ult.name,
-            unlockLevel: 1,
-            inkCost: ult.inkCost,
-            cooldown: ult.cooldown,
-            desc: ult.desc,
-            strength: 'Planned ultimate blueprint.',
-            weakness: ult.tradeoff,
-            planned: true,
+            id: alt.id,
+            name: alt.name,
+            unlockLevel: alt.unlockLevel,
+            inkCost: alt.inkCost,
+            cooldown: alt.cooldown,
+            desc: alt.desc,
+            strength: alt.strength,
+            weakness: alt.weakness,
           },
         ],
       ];
@@ -883,24 +910,36 @@ export const ULTIMATE_VARIATIONS: Record<CharacterId, UltimateVariationDef[]> = 
   ),
 } as Record<CharacterId, UltimateVariationDef[]>;
 
-export const CHALLENGES: ChallengeDef[] = [
-  // Guardian
-  { id: 'g_blocks', characterId: 'guardian', metric: 'blocks', title: 'Iron Bulwark', desc: 'Block 12 attacks with walls or Citadel', target: 12, xpReward: 90, cosmeticReward: 'shield_trim' },
-  { id: 'g_anchor', characterId: 'guardian', metric: 'anchor_hits', title: 'Stand Firm', desc: 'Soak 8 hits while Ground Anchor/Brace is active', target: 8, xpReward: 110 },
-  { id: 'g_wins', characterId: 'guardian', metric: 'wins', title: 'Unshakable', desc: 'Win 3 duels as Guardian', target: 3, xpReward: 140 },
-  // Assassin
-  { id: 'a_evades', characterId: 'assassin', metric: 'evades', title: 'Ghost Footwork', desc: 'Evade 15 incoming spells via Dash or Jump', target: 15, xpReward: 90, cosmeticReward: 'smoke_scarf' },
-  { id: 'a_decoys', characterId: 'assassin', metric: 'decoys_used', title: 'Double Vision', desc: 'Deploy 5 Afterimage or Mirage decoys', target: 5, xpReward: 110 },
-  { id: 'a_wins', characterId: 'assassin', metric: 'wins', title: 'Silent Blade', desc: 'Win 3 duels as Assassin', target: 3, xpReward: 140 },
-  // Elementalist
-  { id: 'e_hits', characterId: 'elementalist', metric: 'elemental_hits', title: 'Elemental Adept', desc: 'Land 15 elemental skill hits', target: 15, xpReward: 90, cosmeticReward: 'ember_dots' },
-  { id: 'e_chains', characterId: 'elementalist', metric: 'chain_hits', title: 'Chain Reaction', desc: 'Trigger 6 lightning chains or frost ticks', target: 6, xpReward: 110 },
-  { id: 'e_wins', characterId: 'elementalist', metric: 'wins', title: 'Storm Bringer', desc: 'Win 3 duels as Elementalist', target: 3, xpReward: 140 },
-  // Arcanist
-  { id: 'ar_clashes', characterId: 'arcanist', metric: 'clashes_won', title: 'Sigil Duelist', desc: 'Win 15 projectile clashes', target: 15, xpReward: 90, cosmeticReward: 'sigil_halo' },
-  { id: 'ar_bends', characterId: 'arcanist', metric: 'gravity_bends', title: 'Gravity Shift', desc: 'Deflect or curve 10 projectiles with wells', target: 10, xpReward: 110 },
-  { id: 'ar_wins', characterId: 'arcanist', metric: 'wins', title: 'Grand Archmage', desc: 'Win 3 duels as Arcanist', target: 3, xpReward: 140 },
-];
+export const CHALLENGES: ChallengeDef[] = ALL_HERO_CHALLENGES;
+
+/**
+ * Returns the 3 active SkillDef entries reflecting a fighter's currently equipped
+ * skill variations (including any alternate drawing pattern assigned to them).
+ */
+export function getEquippedSkillDefs(
+  cid: CharacterId,
+  equippedSkills: Record<SkillSlotId, SkillVariationId>
+): SkillDef[] {
+  const slots: SkillSlotId[] = ['skill1', 'skill2', 'skill3'];
+  return slots.map((slot, idx) => {
+    const base = CHARACTERS[cid].skills[idx];
+    const v = getSkillVariationDef(cid, slot, equippedSkills[slot]);
+    return {
+      id: v.id,
+      slot,
+      name: v.name,
+      shortName: v.shortName,
+      pattern: v.pattern,
+      patternLabel: v.patternLabel,
+      patternHint: v.patternHint,
+      patternSvgPath: v.patternSvgPath,
+      minInk: v.minInk,
+      cooldown: v.cooldown,
+      desc: v.desc,
+      tradeoff: v.weakness || base.tradeoff,
+    };
+  });
+}
 
 export function getDefaultLoadout(cid: CharacterId): CharacterLoadout {
   return {
@@ -941,6 +980,19 @@ export function createDefaultSaveData(): SaveDataV1 {
 const STORAGE_KEY = 'inkbound_progression_v1';
 let memoryFallback: SaveDataV1 | null = null;
 
+function grantLevelCosmetics(prog: CharacterProgress, cid: CharacterId, unlockedRewards?: string[]): void {
+  if (prog.level >= 6 && !prog.unlockedCosmetics.includes('halo_crest')) {
+    prog.unlockedCosmetics.push('halo_crest');
+    unlockedRewards?.push(`Cosmetic: ${COSMETICS.halo_crest.name}`);
+  }
+  for (const cos of HERO_COSMETICS_LIST[cid] || []) {
+    if (cos.unlockLevel && prog.level >= cos.unlockLevel && !prog.unlockedCosmetics.includes(cos.id)) {
+      prog.unlockedCosmetics.push(cos.id);
+      unlockedRewards?.push(`Cosmetic: ${cos.name}`);
+    }
+  }
+}
+
 function sanitizeCharacterProgress(cid: CharacterId, raw: unknown): CharacterProgress {
   const def = getDefaultCharacterProgress(cid);
   if (!raw || typeof raw !== 'object') return def;
@@ -955,7 +1007,7 @@ function sanitizeCharacterProgress(cid: CharacterId, raw: unknown): CharacterPro
     typeof r.totalXp === 'number' && Number.isFinite(r.totalXp) ? Math.max(0, Math.floor(r.totalXp)) : xp;
 
   const unlockedCosmetics: CosmeticId[] = Array.isArray(r.unlockedCosmetics)
-    ? Array.from(new Set(['none', ...r.unlockedCosmetics.filter((c): c is CosmeticId => c in COSMETICS)]))
+    ? Array.from(new Set(['none', ...r.unlockedCosmetics.filter((c): c is CosmeticId => typeof c === 'string' && c in COSMETICS)]))
     : ['none'];
 
   const eq = r.equipped as Partial<CharacterLoadout> | undefined;
@@ -974,10 +1026,8 @@ function sanitizeCharacterProgress(cid: CharacterId, raw: unknown): CharacterPro
   const ultValid = ULTIMATE_VARIATIONS[cid].find(
     (u) => u.id === eq?.ultimate && u.unlockLevel <= level
   );
-  const cosmeticValid =
-    eq?.cosmetic && unlockedCosmetics.includes(eq.cosmetic) ? eq.cosmetic : 'none';
 
-  return {
+  const prog: CharacterProgress = {
     level,
     xp,
     totalXp,
@@ -989,7 +1039,7 @@ function sanitizeCharacterProgress(cid: CharacterId, raw: unknown): CharacterPro
         skill3: s3Valid ? s3Valid.id : def.equipped.skills.skill3,
       },
       ultimate: ultValid ? ultValid.id : def.equipped.ultimate,
-      cosmetic: cosmeticValid,
+      cosmetic: 'none',
     },
     unlockedCosmetics,
     challengeProgress:
@@ -998,6 +1048,22 @@ function sanitizeCharacterProgress(cid: CharacterId, raw: unknown): CharacterPro
       ? Array.from(new Set(r.completedChallenges.filter((id): id is string => typeof id === 'string')))
       : [],
   };
+
+  // Backfill any newly added mastery-level cosmetics for players who already reached that level
+  grantLevelCosmetics(prog, cid);
+  // Preserve already-completed challenge cosmetic rewards
+  for (const ch of CHALLENGES) {
+    if (ch.characterId === cid && ch.cosmeticReward && prog.completedChallenges.includes(ch.id)) {
+      if (!prog.unlockedCosmetics.includes(ch.cosmeticReward)) {
+        prog.unlockedCosmetics.push(ch.cosmeticReward);
+      }
+    }
+  }
+
+  prog.equipped.cosmetic =
+    eq?.cosmetic && prog.unlockedCosmetics.includes(eq.cosmetic) ? eq.cosmetic : 'none';
+
+  return prog;
 }
 
 export function loadProgression(): SaveDataV1 {
@@ -1057,6 +1123,24 @@ export function getUltimateVariationDef(
   return ULTIMATE_VARIATIONS[cid].find((u) => u.id === id) || ULTIMATE_VARIATIONS[cid][0];
 }
 
+export function getNextMasteryUnlock(cid: CharacterId, level: number): { level: number; label: string } | null {
+  if (level >= MAX_MASTERY_LEVEL) return null;
+  for (let lv = level + 1; lv <= MAX_MASTERY_LEVEL; lv++) {
+    for (const slot of ['skill1', 'skill2', 'skill3'] as SkillSlotId[]) {
+      const sv = SKILL_VARIATIONS[cid][slot].find((s) => s.unlockLevel === lv);
+      if (sv) return { level: lv, label: sv.name };
+    }
+    const pv = PASSIVE_VARIATIONS[cid].find((p) => p.unlockLevel === lv);
+    if (pv) return { level: lv, label: pv.name };
+    const uv = ULTIMATE_VARIATIONS[cid].find((u) => u.unlockLevel === lv);
+    if (uv) return { level: lv, label: uv.name };
+    const cos = (HERO_COSMETICS_LIST[cid] || []).find((c) => c.unlockLevel === lv);
+    if (cos) return { level: lv, label: cos.name };
+    if (lv === 6) return { level: 6, label: COSMETICS.halo_crest.name };
+  }
+  return null;
+}
+
 export function applyXpAndMilestones(
   prog: CharacterProgress,
   cid: CharacterId,
@@ -1073,7 +1157,6 @@ export function applyXpAndMilestones(
     prog.xp -= needed;
     prog.level++;
 
-    // Record newly unlocked rewards
     for (const slot of ['skill1', 'skill2', 'skill3'] as SkillSlotId[]) {
       for (const sv of SKILL_VARIATIONS[cid][slot]) {
         if (sv.unlockLevel === prog.level) unlockedRewards.push(`Skill: ${sv.name}`);
@@ -1085,20 +1168,44 @@ export function applyXpAndMilestones(
     for (const uv of ULTIMATE_VARIATIONS[cid]) {
       if (uv.unlockLevel === prog.level) unlockedRewards.push(`Ult: ${uv.name}`);
     }
-    if (prog.level === 6 && !prog.unlockedCosmetics.includes('halo_crest')) {
-      prog.unlockedCosmetics.push('halo_crest');
-      unlockedRewards.push(`Cosmetic: ${COSMETICS.halo_crest.name}`);
-    }
-    if (prog.level === 10) {
-      const masterId = MASTER_COSMETIC_BY_CHAR[cid];
-      if (masterId && !prog.unlockedCosmetics.includes(masterId)) {
-        prog.unlockedCosmetics.push(masterId);
-        unlockedRewards.push(`Cosmetic: ${COSMETICS[masterId].name}`);
-      }
-    }
+    grantLevelCosmetics(prog, cid, unlockedRewards);
   }
   if (prog.level >= MAX_MASTERY_LEVEL) {
     prog.xp = 0;
+  }
+}
+
+function getChallengeDelta(ch: ChallengeDef, metrics: MatchProgressMetrics, meaningfulCombat: boolean): number {
+  switch (ch.metric) {
+    case 'blocks': return metrics.blocks;
+    case 'evades': return metrics.evades;
+    case 'elemental_hits': return metrics.elementalHits;
+    case 'clashes_won': return metrics.clashesWon;
+    case 'decoys_used': return metrics.decoysUsed;
+    case 'anchor_hits': return metrics.anchorHits;
+    case 'gravity_bends': return metrics.gravityBends;
+    case 'chain_hits': return metrics.chainHits;
+    case 'wins': return metrics.won && meaningfulCombat ? 1 : 0;
+    case 'flawless_wins': return metrics.won && meaningfulCombat && metrics.damageTaken < 90 ? 1 : 0;
+    case 'abilities_used': return metrics.abilitiesUsed;
+    case 'damage_dealt': return Math.floor(metrics.damageDealt);
+    case 'ultimates_used': return metrics.ultimatesUsed ?? 0;
+    case 'construct_hits': return metrics.constructHits ?? 0;
+    case 'trap_hits': return metrics.trapHits ?? 0;
+    case 'spirit_blocks': return metrics.spiritBlocks ?? 0;
+    case 'spirit_links': return metrics.spiritLinks ?? 0;
+    case 'wind_disrupts': return metrics.windDisrupts ?? 0;
+    case 'sound_disrupts': return metrics.soundDisrupts ?? 0;
+    case 'mark_hits': return metrics.markHits ?? 0;
+    case 'stasis_catches': return metrics.stasisCatches ?? 0;
+    case 'alchemy_reactions': return metrics.alchemyReactions ?? 0;
+    case 'wave_hits': return metrics.waveHits ?? 0;
+    case 'counter_blocks': return metrics.counterBlocks ?? 0;
+    case 'bounces_hit': return metrics.bouncesHit ?? 0;
+    case 'high_ink_hits': return metrics.highInkHits ?? 0;
+    case 'aerial_hits': return metrics.aerialHits ?? 0;
+    case 'long_range_hits': return metrics.longRangeHits ?? 0;
+    default: return 0;
   }
 }
 
@@ -1135,20 +1242,12 @@ export function recordMatchProgression(
 
   let xpGained = breakdown.reduce((s, b) => s + b.xp, 0);
 
-  // Update character-specific challenges
+  // Update unlocked character-specific challenges
   const charChallenges = CHALLENGES.filter((c) => c.characterId === cid);
   for (const ch of charChallenges) {
     if (prog.completedChallenges.includes(ch.id)) continue;
-    let delta = 0;
-    if (ch.metric === 'blocks') delta = metrics.blocks;
-    else if (ch.metric === 'evades') delta = metrics.evades;
-    else if (ch.metric === 'elemental_hits') delta = metrics.elementalHits;
-    else if (ch.metric === 'clashes_won') delta = metrics.clashesWon;
-    else if (ch.metric === 'decoys_used') delta = metrics.decoysUsed;
-    else if (ch.metric === 'anchor_hits') delta = metrics.anchorHits;
-    else if (ch.metric === 'gravity_bends') delta = metrics.gravityBends;
-    else if (ch.metric === 'chain_hits') delta = metrics.chainHits;
-    else if (ch.metric === 'wins' && metrics.won && meaningfulCombat) delta = 1;
+    if ((ch.unlockLevel ?? 1) > prog.level) continue;
+    const delta = getChallengeDelta(ch, metrics, meaningfulCombat);
 
     if (delta > 0) {
       prog.challengeProgress[ch.id] = Math.min(ch.target, (prog.challengeProgress[ch.id] || 0) + delta);
@@ -1159,7 +1258,8 @@ export function recordMatchProgression(
         breakdown.push({ label: `Challenge: ${ch.title}`, xp: ch.xpReward });
         if (ch.cosmeticReward && !prog.unlockedCosmetics.includes(ch.cosmeticReward)) {
           prog.unlockedCosmetics.push(ch.cosmeticReward);
-          unlockedRewards.push(`Cosmetic: ${COSMETICS[ch.cosmeticReward].name}`);
+          const cDef = COSMETICS[ch.cosmeticReward];
+          if (cDef) unlockedRewards.push(`Cosmetic: ${cDef.name}`);
         }
       }
     }
@@ -1222,3 +1322,42 @@ export function equipCharacterItem(
   saveProgression(next);
   return next;
 }
+
+/**
+ * Grants bonus Mastery XP (to the active hero) and exclusive tournament cosmetics
+ * across all heroes without resetting any existing mastery or challenges.
+ */
+export function grantTournamentRewardsToProgression(
+  data: SaveDataV1,
+  cid: CharacterId,
+  bonusXp: number,
+  cosmeticIds: CosmeticId[]
+): { updated: SaveDataV1; unlockedRewards: string[]; leveledUp: boolean; newLevel: number } {
+  const next: SaveDataV1 = JSON.parse(JSON.stringify(data));
+  const prog = next.characters[cid];
+  const oldLevel = prog.level;
+  const unlockedRewards: string[] = [];
+
+  for (const cosId of cosmeticIds) {
+    if (!(cosId in COSMETICS)) continue;
+    for (const heroId of CHARACTER_IDS) {
+      if (!next.characters[heroId].unlockedCosmetics.includes(cosId)) {
+        next.characters[heroId].unlockedCosmetics.push(cosId);
+      }
+    }
+    unlockedRewards.push(`Cosmetic: ${COSMETICS[cosId].name}`);
+  }
+
+  if (bonusXp > 0) {
+    applyXpAndMilestones(prog, cid, bonusXp, unlockedRewards);
+  }
+
+  saveProgression(next);
+  return {
+    updated: next,
+    unlockedRewards,
+    leveledUp: prog.level > oldLevel,
+    newLevel: prog.level,
+  };
+}
+

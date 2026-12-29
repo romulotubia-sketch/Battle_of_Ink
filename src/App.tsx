@@ -4,19 +4,24 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { Minimize2, Play, Volume2, VolumeX } from 'lucide-react';
+import { ArenaSelectScreen } from './components/ArenaSelectScreen';
 import { AudioSettingsModal } from './components/AudioSettingsModal';
 import { BattlefieldHUD } from './components/BattlefieldHUD';
 import { DrawingCanvas } from './components/DrawingCanvas';
 import {
   CountdownOverlay,
   MatchResultOverlay,
+  MatchTournamentInfo,
   PauseOverlay,
   PortraitGuard,
   SpecialGuideModal,
 } from './components/MatchOverlays';
 import { RosterPage } from './components/RosterPage';
 import { TitleScreen } from './components/TitleScreen';
+import { TournamentScreen } from './components/TournamentScreen';
 import { VirtualJoystick } from './components/VirtualJoystick';
+import { ArenaId, getArenaDef } from './game/arenas';
 import { AudioSettings, DEFAULT_AUDIO_SETTINGS } from './game/audio';
 import { CHARACTERS, IMPLEMENTED_CHARACTER_LIST } from './game/characters';
 import { GameEngine } from './game/engine';
@@ -33,10 +38,24 @@ import {
   UltimateVariationId,
   equipCharacterItem,
   getDefaultLoadout,
+  grantTournamentRewardsToProgression,
   loadProgression,
   recordMatchProgression,
 } from './game/progression';
 import { renderBattlefield } from './game/renderer';
+import {
+  TournamentRound,
+  TournamentSaveData,
+  createNewTournamentRun,
+  createReplayRun,
+  equipTournamentTitle,
+  getPlayerCurrentMatch,
+  getPlayerOpponent,
+  getRoundLabel,
+  loadTournamentSave,
+  resolvePlayerTournamentMatch,
+  saveTournamentSave,
+} from './game/tournament';
 import { CharacterId, Difficulty, GameMode, HudSnapshot, SkillSlotId } from './game/types';
 
 function buildAiLoadout(cid: CharacterId, diff: Difficulty): CharacterLoadout {
@@ -68,6 +87,22 @@ export default function App() {
   const [difficulty, setDifficulty] = useState<Difficulty>('normal');
   const [showGuide, setShowGuide] = useState(false);
   const [menuView, setMenuView] = useState<'home' | 'all_characters' | 'choose_character'>('home');
+  const [selectedArena, setSelectedArena] = useState<ArenaId>('courtyard');
+  const [arenaRandomRotation, setArenaRandomRotation] = useState(false);
+  const [showArenaSelect, setShowArenaSelect] = useState(false);
+  const [arenaSelectMode, setArenaSelectMode] = useState<'match' | 'tournament'>('match');
+  const [showTournament, setShowTournament] = useState(false);
+  const [tournamentSave, setTournamentSave] = useState<TournamentSaveData>(() => loadTournamentSave());
+  const tournamentSaveRef = useRef<TournamentSaveData>(tournamentSave);
+  tournamentSaveRef.current = tournamentSave;
+  const activeTournamentMatchRef = useRef<{
+    runId: string;
+    matchId: string;
+    round: TournamentRound;
+    arenaId: ArenaId;
+  } | null>(null);
+  const [isTournamentBout, setIsTournamentBout] = useState(false);
+  const [tournamentResultInfo, setTournamentResultInfo] = useState<MatchTournamentInfo | null>(null);
   const [showAudioSettings, setShowAudioSettings] = useState(false);
   const [audioSettings, setAudioSettings] = useState<AudioSettings>(DEFAULT_AUDIO_SETTINGS);
   const [progression, setProgression] = useState<SaveDataV1>(() => loadProgression());
@@ -75,7 +110,10 @@ export default function App() {
   progressionRef.current = progression;
   const [rewardSummary, setRewardSummary] = useState<MatchRewardSummary | null>(null);
   const [isPortrait, setIsPortrait] = useState(false);
-  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [nativeFullscreen, setNativeFullscreen] = useState(false);
+  const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
+  const isFullscreen = nativeFullscreen || pseudoFullscreen;
+  const [copiedLink, setCopiedLink] = useState(false);
   const [fullscreenNotice, setFullscreenNotice] = useState<{
     message: string;
     showOpenTab?: boolean;
@@ -85,7 +123,7 @@ export default function App() {
   const showNotice = useCallback((message: string, showOpenTab = false) => {
     setFullscreenNotice({ message, showOpenTab });
     if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
-    noticeTimerRef.current = setTimeout(() => setFullscreenNotice(null), 7000);
+    noticeTimerRef.current = setTimeout(() => setFullscreenNotice(null), 6500);
   }, []);
 
   const tryLockLandscape = useCallback(() => {
@@ -116,8 +154,9 @@ export default function App() {
     );
   };
 
-  const explainFullscreenBlocked = useCallback(
+  const activatePreviewFullscreen = useCallback(
     (err?: unknown) => {
+      setPseudoFullscreen(true);
       let inIframe = false;
       try {
         inIframe = window.self !== window.top;
@@ -131,13 +170,13 @@ export default function App() {
 
       if (inIframe || /permissions policy|disallowed/i.test(errMsg)) {
         showNotice(
-          'Preview frame blocks fullscreen. Open the app in its own browser tab to play fullscreen.',
+          'Expanded preview active. Open in a new tab for native browser fullscreen.',
           true
         );
       } else if (isIOS) {
-        showNotice('iPhone Safari blocks web fullscreen — tap Share > Add to Home Screen.');
+        showNotice('Expanded preview active — tap Share > Add to Home Screen for full screen.');
       } else {
-        showNotice('Fullscreen is blocked by this browser or WebView — try Add to Home Screen.');
+        showNotice('Expanded preview active (native fullscreen blocked by this browser).');
       }
     },
     [showNotice]
@@ -172,6 +211,13 @@ export default function App() {
       } catch {
         // Ignore exit errors
       }
+      setPseudoFullscreen(false);
+      return;
+    }
+
+    if (pseudoFullscreen) {
+      setPseudoFullscreen(false);
+      setFullscreenNotice(null);
       return;
     }
 
@@ -196,7 +242,7 @@ export default function App() {
       root.msRequestFullscreen?.bind(root);
 
     if (!requestFn || !enabled) {
-      explainFullscreenBlocked();
+      activatePreviewFullscreen();
       return;
     }
 
@@ -206,7 +252,8 @@ export default function App() {
       if (result && typeof (result as Promise<void>).then === 'function') {
         (result as Promise<void>)
           .then(() => {
-            setIsFullscreen(true);
+            setNativeFullscreen(true);
+            setPseudoFullscreen(false);
             tryLockLandscape();
           })
           .catch((err) => {
@@ -220,40 +267,44 @@ export default function App() {
                 if (retry && typeof retry.then === 'function') {
                   retry
                     .then(() => {
-                      setIsFullscreen(true);
+                      setNativeFullscreen(true);
+                      setPseudoFullscreen(false);
                       tryLockLandscape();
                     })
-                    .catch((retryErr) => explainFullscreenBlocked(retryErr));
+                    .catch((retryErr) => activatePreviewFullscreen(retryErr));
                   return;
                 }
               } catch {
-                // Fall through to message
+                // Fall through to expanded preview mode
               }
             }
-            explainFullscreenBlocked(err);
+            activatePreviewFullscreen(err);
           });
       } else {
         setTimeout(() => {
           if (getNativeFullscreenElement()) {
-            setIsFullscreen(true);
+            setNativeFullscreen(true);
+            setPseudoFullscreen(false);
             tryLockLandscape();
           } else {
-            explainFullscreenBlocked();
+            activatePreviewFullscreen();
           }
         }, 120);
       }
     } catch (err) {
-      explainFullscreenBlocked(err);
+      activatePreviewFullscreen(err);
     }
-  }, [explainFullscreenBlocked, tryLockLandscape]);
+  }, [activatePreviewFullscreen, pseudoFullscreen, tryLockLandscape]);
 
   useEffect(() => {
     const sync = () => {
-      setIsFullscreen(Boolean(getNativeFullscreenElement()));
+      const hasNative = Boolean(getNativeFullscreenElement());
+      setNativeFullscreen(hasNative);
+      if (hasNative) setPseudoFullscreen(false);
     };
     const onFsError = () => {
-      setIsFullscreen(false);
-      explainFullscreenBlocked();
+      setNativeFullscreen(false);
+      activatePreviewFullscreen();
     };
     sync();
     document.addEventListener('fullscreenchange', sync);
@@ -271,7 +322,15 @@ export default function App() {
       document.removeEventListener('webkitfullscreenerror', onFsError);
       if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     };
-  }, [explainFullscreenBlocked]);
+  }, [activatePreviewFullscreen]);
+
+  // Trigger resize so canvas cleanly re-fits when entering/exiting fullscreen preview
+  useEffect(() => {
+    const raf = requestAnimationFrame(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [isFullscreen]);
 
   const [hud, setHud] = useState<HudSnapshot>(() => {
     const tmp = new GameEngine();
@@ -323,9 +382,54 @@ export default function App() {
         playerCharId,
         metrics
       );
-      progressionRef.current = updated;
-      setProgression(updated);
-      setRewardSummary(summary);
+      let finalProg = updated;
+      let finalSummary = summary;
+
+      const activeBout = activeTournamentMatchRef.current;
+      if (activeBout) {
+        // Consume immediately so a tournament match result or reward can never be recorded twice
+        activeTournamentMatchRef.current = null;
+        const { updatedSave, rewardGrant } = resolvePlayerTournamentMatch(
+          tournamentSaveRef.current,
+          metrics.won,
+          metrics.duration
+        );
+        tournamentSaveRef.current = updatedSave;
+        setTournamentSave(updatedSave);
+
+        if (rewardGrant.masteryXpGained > 0 || rewardGrant.unlockedCosmetics.length > 0) {
+          const bonusRes = grantTournamentRewardsToProgression(
+            finalProg,
+            playerCharId,
+            rewardGrant.masteryXpGained,
+            rewardGrant.unlockedCosmetics as CosmeticId[]
+          );
+          finalProg = bonusRes.updated;
+          finalSummary = {
+            ...finalSummary,
+            newLevel: bonusRes.newLevel,
+            leveledUp: finalSummary.leveledUp || bonusRes.leveledUp,
+            unlockedRewards: Array.from(
+              new Set([...finalSummary.unlockedRewards, ...bonusRes.unlockedRewards])
+            ),
+          };
+        }
+
+        const runAfter = updatedSave.currentRun;
+        setTournamentResultInfo({
+          roundLabel: getRoundLabel(activeBout.round),
+          isReplay: Boolean(runAfter?.isReplay),
+          status: runAfter?.status ?? 'active',
+          notes: rewardGrant.notes,
+          currencyGained: rewardGrant.currencyGained,
+        });
+      } else {
+        setTournamentResultInfo(null);
+      }
+
+      progressionRef.current = finalProg;
+      setProgression(finalProg);
+      setRewardSummary(finalSummary);
     });
     engineRef.current = engine;
     setAudioSettings(engine.audio.getSettings());
@@ -372,7 +476,7 @@ export default function App() {
     };
   }, []);
 
-  // Keep engine config synced when selecting character / difficulty / loadout on title screen
+  // Keep engine config synced when selecting character / difficulty / loadout / arena on title screen
   useEffect(() => {
     const engine = engineRef.current;
     if (!engine) return;
@@ -380,7 +484,10 @@ export default function App() {
     const opponentId = others[0]?.id ?? 'elementalist';
     const playerLoadout = progression.characters[selectedChar].equipped;
     engine.setConfig(selectedChar, opponentId, difficulty, playerLoadout);
-  }, [selectedChar, difficulty, progression]);
+    if (engine.phase === 'TITLE') {
+      engine.setArena(selectedArena);
+    }
+  }, [selectedChar, difficulty, progression, selectedArena]);
 
   // Keyboard support for desktop testing & accessibility
   useEffect(() => {
@@ -400,10 +507,17 @@ export default function App() {
         }
         if (showAudioSettings) {
           setShowAudioSettings(false);
-        } else if (menuView !== 'home' && engine.phase === 'TITLE') {
-          setMenuView('home');
         } else if (showGuide) {
           setShowGuide(false);
+        } else if (showArenaSelect) {
+          setShowArenaSelect(false);
+        } else if (showTournament && engine.phase === 'TITLE') {
+          setShowTournament(false);
+        } else if (pseudoFullscreen) {
+          setPseudoFullscreen(false);
+          setFullscreenNotice(null);
+        } else if (menuView !== 'home' && engine.phase === 'TITLE') {
+          setMenuView('home');
         } else {
           engine.togglePause();
         }
@@ -416,7 +530,7 @@ export default function App() {
       }
 
       if (engine.phase === 'TITLE' && (e.code === 'Enter' || e.code === 'Space')) {
-        if (mode === 'offline_ai') {
+        if (mode === 'offline_ai' && !showTournament && !showArenaSelect) {
           if (menuView === 'home') {
             e.preventDefault();
             setMenuView('choose_character');
@@ -424,6 +538,9 @@ export default function App() {
             e.preventDefault();
             const others = IMPLEMENTED_CHARACTER_LIST.filter((c) => c.id !== selectedChar);
             const opp = others[Math.floor(Math.random() * others.length)]?.id ?? 'elementalist';
+            activeTournamentMatchRef.current = null;
+            setIsTournamentBout(false);
+            setTournamentResultInfo(null);
             setRewardSummary(null);
             setMenuView('home');
             engine.startMatch(
@@ -431,7 +548,8 @@ export default function App() {
               opp,
               difficulty,
               progressionRef.current.characters[selectedChar].equipped,
-              buildAiLoadout(opp, difficulty)
+              buildAiLoadout(opp, difficulty),
+              selectedArena
             );
           }
         }
@@ -476,7 +594,20 @@ export default function App() {
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
     };
-  }, [difficulty, menuView, mode, selectedChar, showAudioSettings, showGuide, syncPlayerMove, toggleFullscreen]);
+  }, [
+    difficulty,
+    menuView,
+    mode,
+    pseudoFullscreen,
+    selectedArena,
+    selectedChar,
+    showArenaSelect,
+    showAudioSettings,
+    showGuide,
+    showTournament,
+    syncPlayerMove,
+    toggleFullscreen,
+  ]);
 
   const handleEquip = useCallback(
     (
@@ -502,6 +633,9 @@ export default function App() {
     if (!engine || engine.phase === 'COUNTDOWN') return;
     const others = IMPLEMENTED_CHARACTER_LIST.filter((c) => c.id !== selectedChar);
     const opponentId = others[Math.floor(Math.random() * others.length)]?.id ?? 'elementalist';
+    activeTournamentMatchRef.current = null;
+    setIsTournamentBout(false);
+    setTournamentResultInfo(null);
     setRewardSummary(null);
     setMenuView('home');
     engine.startMatch(
@@ -509,7 +643,8 @@ export default function App() {
       opponentId,
       difficulty,
       progressionRef.current.characters[selectedChar].equipped,
-      buildAiLoadout(opponentId, difficulty)
+      buildAiLoadout(opponentId, difficulty),
+      selectedArena
     );
   };
 
@@ -518,14 +653,97 @@ export default function App() {
     if (!engine || engine.phase === 'COUNTDOWN') return;
     const pChar = hud.player.characterId;
     const oChar = hud.opponent.characterId;
+    activeTournamentMatchRef.current = null;
+    setIsTournamentBout(false);
+    setTournamentResultInfo(null);
     setRewardSummary(null);
     engine.startMatch(
       pChar,
       oChar,
       difficulty,
       progressionRef.current.characters[pChar].equipped,
-      buildAiLoadout(oChar, difficulty)
+      buildAiLoadout(oChar, difficulty),
+      selectedArena
     );
+  };
+
+  const startCurrentTournamentBout = (saveOverride?: TournamentSaveData) => {
+    const engine = engineRef.current;
+    if (!engine || engine.phase === 'COUNTDOWN') return;
+    const currentSave = saveOverride ?? tournamentSaveRef.current;
+    const run = currentSave.currentRun;
+    if (!run || run.status !== 'active') return;
+    const match = getPlayerCurrentMatch(run);
+    const opp = getPlayerOpponent(run);
+    if (!match || !opp) return;
+
+    activeTournamentMatchRef.current = {
+      runId: run.id,
+      matchId: match.id,
+      round: match.round,
+      arenaId: match.arenaId,
+    };
+    setIsTournamentBout(true);
+    setTournamentResultInfo(null);
+    setRewardSummary(null);
+    setShowTournament(false);
+    setShowArenaSelect(false);
+    setMenuView('home');
+    setSelectedArena(match.arenaId);
+    engine.startMatch(
+      run.playerHero,
+      opp.heroId,
+      match.difficulty,
+      progressionRef.current.characters[run.playerHero].equipped,
+      buildAiLoadout(opp.heroId, match.difficulty),
+      match.arenaId
+    );
+  };
+
+  const handleStartNewTournament = (
+    heroId: CharacterId,
+    arenaId: ArenaId,
+    randomRotation: boolean
+  ) => {
+    const run = createNewTournamentRun(heroId, arenaId, randomRotation);
+    const nextSave: TournamentSaveData = {
+      ...tournamentSaveRef.current,
+      currentRun: run,
+    };
+    saveTournamentSave(nextSave);
+    tournamentSaveRef.current = nextSave;
+    setTournamentSave(nextSave);
+    setSelectedChar(heroId);
+    setSelectedArena(arenaId);
+    setArenaRandomRotation(randomRotation);
+  };
+
+  const handleReplayTournament = () => {
+    const prevRun = tournamentSaveRef.current.currentRun;
+    if (!prevRun) return;
+    const replayRun = createReplayRun(prevRun);
+    const nextSave: TournamentSaveData = {
+      ...tournamentSaveRef.current,
+      currentRun: replayRun,
+    };
+    saveTournamentSave(nextSave);
+    tournamentSaveRef.current = nextSave;
+    setTournamentSave(nextSave);
+  };
+
+  const handleEquipTournamentTitle = (title: string | null) => {
+    const nextSave = equipTournamentTitle(tournamentSaveRef.current, title);
+    tournamentSaveRef.current = nextSave;
+    setTournamentSave(nextSave);
+  };
+
+  const handleExitToBracket = () => {
+    activeTournamentMatchRef.current = null;
+    setIsTournamentBout(false);
+    setTournamentResultInfo(null);
+    setMenuView('home');
+    engineRef.current?.returnToTitle();
+    setShowTournament(true);
   };
 
   const handleJoystickMove = useCallback(
@@ -559,13 +777,17 @@ export default function App() {
     skill3: hud.player.skills[2]?.cooldown ?? 0,
   };
 
+  const titlePreviewExpanded = isTitle && isFullscreen && menuView === 'home';
+
   return (
     <div
       ref={appRootRef}
-      className="w-screen h-[100dvh] flex flex-row overflow-hidden bg-white text-black select-none touch-none"
+      className={`${
+        pseudoFullscreen ? 'fixed inset-0 z-[80]' : 'relative'
+      } w-screen h-[100dvh] flex flex-row overflow-hidden bg-white text-black select-none touch-none`}
     >
-      {/* LEFT 2/3: 3D-style fighting battlefield */}
-      <div className="relative w-2/3 h-full bg-white overflow-hidden">
+      {/* LEFT 2/3 (or 100% during fullscreen title preview): 3D-style fighting battlefield */}
+      <div className={`relative h-full bg-white overflow-hidden ${titlePreviewExpanded ? 'w-full' : 'w-2/3'}`}>
         <canvas ref={canvasRef} className="w-full h-full block" />
 
         {/* Playing HUD overlays */}
@@ -603,6 +825,53 @@ export default function App() {
           </div>
         )}
 
+        {/* Floating compact controls when Title Screen is in fullscreen preview */}
+        {titlePreviewExpanded && (
+          <div className="pointer-events-auto absolute top-3 right-3 z-20 flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => {
+                engineRef.current?.audio.playButtonClick();
+                setMenuView('choose_character');
+              }}
+              className="ink-btn-solid px-3 py-1.5 font-display text-xs tracking-wider flex items-center gap-1.5 cursor-pointer"
+              style={{ boxShadow: '2px 2px 0px #000000' }}
+            >
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>PLAY</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                engineRef.current?.audio.playButtonClick();
+                setShowAudioSettings(true);
+              }}
+              aria-label="Audio settings"
+              className="ink-btn w-8 h-8 flex items-center justify-center cursor-pointer"
+              style={{ boxShadow: '2px 2px 0px #000000' }}
+            >
+              {audioSettings.muted ? (
+                <VolumeX className="w-3.5 h-3.5 stroke-[2.5]" />
+              ) : (
+                <Volume2 className="w-3.5 h-3.5 stroke-[2.5]" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                toggleFullscreen();
+                engineRef.current?.audio.playButtonClick();
+              }}
+              aria-label="Exit fullscreen"
+              className="ink-btn px-2.5 h-8 flex items-center gap-1 text-[11px] font-bold cursor-pointer"
+              style={{ boxShadow: '2px 2px 0px #000000' }}
+            >
+              <Minimize2 className="w-3.5 h-3.5 stroke-[2.5]" />
+              <span>Exit</span>
+            </button>
+          </div>
+        )}
+
         {/* Bottom-left Virtual Joystick (independent multi-touch pointerId) */}
         {isPlaying && (
           <div className="pointer-events-auto absolute bottom-3 left-3 sm:bottom-4 sm:left-4 z-10">
@@ -624,6 +893,7 @@ export default function App() {
       </div>
 
       {/* RIGHT 1/3: Title Menu OR Drawing Canvas & Controls */}
+      {!titlePreviewExpanded && (
       <div className="w-1/3 h-full bg-white overflow-hidden flex flex-col">
         {isTitle ? (
           <TitleScreen
@@ -632,6 +902,8 @@ export default function App() {
             selectedChar={selectedChar}
             progression={progression}
             onOpenPlay={() => setMenuView('choose_character')}
+            onOpenTournament={() => setShowTournament(true)}
+            hasActiveTournament={tournamentSave.currentRun?.status === 'active'}
             onOpenAllCharacters={() => setMenuView('all_characters')}
             onOpenAudioSettings={() => setShowAudioSettings(true)}
             muted={audioSettings.muted}
@@ -831,10 +1103,12 @@ export default function App() {
           </div>
         )}
       </div>
+      )}
 
       {/* Overlays */}
       {hud.phase === 'PAUSED' && (
         <PauseOverlay
+          isTournament={isTournamentBout}
           onResume={() => {
             engineRef.current?.audio.playButtonClick();
             engineRef.current?.togglePause();
@@ -845,8 +1119,12 @@ export default function App() {
           }}
           onMenu={() => {
             engineRef.current?.audio.playButtonClick();
-            setMenuView('home');
-            engineRef.current?.returnToTitle();
+            if (isTournamentBout) {
+              handleExitToBracket();
+            } else {
+              setMenuView('home');
+              engineRef.current?.returnToTitle();
+            }
           }}
         />
       )}
@@ -855,19 +1133,31 @@ export default function App() {
         <MatchResultOverlay
           hud={hud}
           rewardSummary={rewardSummary}
+          tournamentInfo={tournamentResultInfo}
+          onTournamentNext={() => {
+            engineRef.current?.audio.playButtonClick();
+            startCurrentTournamentBout();
+          }}
+          onTournamentBracket={() => {
+            engineRef.current?.audio.playButtonClick();
+            handleExitToBracket();
+          }}
           onRematch={() => {
             engineRef.current?.audio.playButtonClick();
             handleRematch();
           }}
           onMenu={() => {
             engineRef.current?.audio.playButtonClick();
+            activeTournamentMatchRef.current = null;
+            setIsTournamentBout(false);
+            setTournamentResultInfo(null);
             setMenuView('home');
             engineRef.current?.returnToTitle();
           }}
         />
       )}
 
-      {isTitle && menuView !== 'home' && (
+      {isTitle && menuView !== 'home' && !showTournament && (
         <RosterPage
           variant={menuView === 'choose_character' ? 'choose' : 'browse'}
           selectedChar={selectedChar}
@@ -881,6 +1171,11 @@ export default function App() {
             if (engineRef.current?.phase === 'COUNTDOWN') return;
             handleStartMatch();
           }}
+          selectedArenaName={getArenaDef(selectedArena).name}
+          onOpenArenaSelect={() => {
+            setArenaSelectMode('match');
+            setShowArenaSelect(true);
+          }}
           onOpenAudioSettings={() => setShowAudioSettings(true)}
           muted={audioSettings.muted}
           isFullscreen={isFullscreen}
@@ -890,6 +1185,57 @@ export default function App() {
             if (!a) return;
             if (kind === 'char') a.playCharacterSelect();
             else if (kind === 'select') a.playButtonSelect();
+            else a.playButtonClick();
+          }}
+        />
+      )}
+
+      {isTitle && showTournament && (
+        <TournamentScreen
+          tournamentSave={tournamentSave}
+          progression={progression}
+          selectedHero={selectedChar}
+          onSelectHero={setSelectedChar}
+          selectedArena={selectedArena}
+          onOpenArenaSelect={() => {
+            setArenaSelectMode('tournament');
+            setShowArenaSelect(true);
+          }}
+          randomRotation={arenaRandomRotation}
+          onRandomRotationChange={setArenaRandomRotation}
+          onStartNewTournament={handleStartNewTournament}
+          onContinueMatch={() => startCurrentTournamentBout()}
+          onReplayTournament={handleReplayTournament}
+          onEquipTitle={handleEquipTournamentTitle}
+          onBack={() => setShowTournament(false)}
+          onUiSound={(kind) => {
+            const a = engineRef.current?.audio;
+            if (!a) return;
+            if (kind === 'char') a.playCharacterSelect();
+            else if (kind === 'select') a.playButtonSelect();
+            else a.playButtonClick();
+          }}
+        />
+      )}
+
+      {showArenaSelect && (
+        <ArenaSelectScreen
+          selectedArena={selectedArena}
+          onSelectArena={setSelectedArena}
+          onBack={() => setShowArenaSelect(false)}
+          onConfirm={(id, rot) => {
+            setSelectedArena(id);
+            if (arenaSelectMode === 'tournament') setArenaRandomRotation(rot);
+            setShowArenaSelect(false);
+          }}
+          confirmLabel={arenaSelectMode === 'tournament' ? 'Use for Tournament' : 'Select Battleground'}
+          showRotationToggle={arenaSelectMode === 'tournament'}
+          randomRotation={arenaRandomRotation}
+          onRandomRotationChange={setArenaRandomRotation}
+          onUiSound={(kind) => {
+            const a = engineRef.current?.audio;
+            if (!a) return;
+            if (kind === 'select') a.playButtonSelect();
             else a.playButtonClick();
           }}
         />
@@ -914,19 +1260,34 @@ export default function App() {
       )}
       {fullscreenNotice && (
         <div
-          className="pointer-events-auto fixed bottom-3 left-1/2 -translate-x-1/2 z-[90] max-w-[92vw] bg-white text-black border-2 border-black px-3 py-2 flex items-center gap-2.5 text-[11px] font-bold"
+          className="pointer-events-auto fixed bottom-3 left-1/2 -translate-x-1/2 z-[90] max-w-[94vw] bg-white text-black border-2 border-black px-3 py-2 flex items-center gap-2 text-[11px] font-bold"
           style={{ boxShadow: '3px 3px 0px #000000' }}
         >
           <span className="leading-snug">{fullscreenNotice.message}</span>
           {fullscreenNotice.showOpenTab && (
-            <a
-              href={typeof window !== 'undefined' ? window.location.href : '#'}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="ink-btn-solid shrink-0 px-2 py-1 text-[10px] font-mono-num uppercase tracking-wider whitespace-nowrap"
-            >
-              Open Tab
-            </a>
+            <>
+              <a
+                href={typeof window !== 'undefined' ? window.location.href : '#'}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="ink-btn-solid shrink-0 px-2 py-1 text-[10px] font-mono-num uppercase tracking-wider whitespace-nowrap"
+              >
+                Open Tab
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  if (typeof window === 'undefined') return;
+                  navigator.clipboard?.writeText(window.location.href).then(() => {
+                    setCopiedLink(true);
+                    setTimeout(() => setCopiedLink(false), 1800);
+                  }).catch(() => {});
+                }}
+                className="ink-btn shrink-0 px-2 py-1 text-[10px] font-mono-num uppercase tracking-wider whitespace-nowrap cursor-pointer"
+              >
+                {copiedLink ? 'Copied' : 'Copy Link'}
+              </button>
+            </>
           )}
           <button
             type="button"

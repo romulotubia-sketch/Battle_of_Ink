@@ -3,18 +3,25 @@ import {
   ARENA_Z_MAX,
   ARENA_Z_MIN,
 } from './characters';
+import { ArenaDef, getArenaDef } from './arenas';
 import { GameEngine } from './engine';
 import { ARENA_OBSTACLES, ArenaObstacle, getGroundHeightAt } from './obstacles';
+import { COSMETICS } from './progression';
 import {
   AlchemyZoneEntity,
   ArenaBarrier,
+  BlinkTrailEntity,
+  ChaosMarkerEntity,
   ConstructEntity,
   ControlZoneEntity,
   DecoyEntity,
   DecoyMarkerEntity,
   EchoReplayEntity,
   ElementalStormEntity,
+  FalseGroundEntity,
+  FalseIndicatorEntity,
   FighterState,
+  FlashBurstEntity,
   FrostFieldEntity,
   GravityWellEntity,
   InAirDrawingPreview,
@@ -23,12 +30,16 @@ import {
   LightningArcFX,
   MechanismEntity,
   MirageCurtainEntity,
+  OrbitStarEntity,
   Projectile,
   RewindTelegraphEntity,
+  SolarBreakEntity,
   SoundWaveEntity,
   SpiritEntity,
   StarfallBeamEntity,
+  StarfallMarkEntity,
   StasisSealEntity,
+  SwapMarkEntity,
   TripwireEntity,
   Vec3,
   WaveEntity,
@@ -230,7 +241,8 @@ function drawEnvironment(
   ctx: CanvasRenderingContext2D,
   cam: CameraBasis,
   width: number,
-  height: number
+  height: number,
+  arena: ArenaDef
 ): void {
   const horizonPt = project(cam, {
     x: cam.pos.x + cam.forward.x * 260,
@@ -248,36 +260,129 @@ function drawEnvironment(
   ctx.lineTo(width, horizonY);
   ctx.stroke();
 
-  // Distant panoramic mountain ridge line-art rings all around the horizon
-  ctx.strokeStyle = 'rgba(0,0,0,0.34)';
-  ctx.lineWidth = 1.25;
-  ctx.beginPath();
-  let started = false;
-  for (let i = 0; i <= 48; i++) {
-    const a = (i / 48) * Math.PI * 2;
-    const dist = 115;
-    const h =
-      Math.max(
-        0,
-        Math.sin(a * 5 + 0.6) * 7.5 + Math.cos(a * 9 - 1.1) * 4.5 + Math.sin(a * 3) * 3 + 6.5
-      );
-    const wx = 0 + Math.cos(a) * dist;
-    const wz = 25 + Math.sin(a) * dist;
-    const pp = project(cam, { x: wx, y: h, z: wz });
-    if (!pp || pp.x < -80 || pp.x > width + 80) {
-      started = false;
-      continue;
+  const backdrop = arena.theme.backdrop;
+  if (backdrop === 'bamboo') {
+    // Tall bamboo grove silhouette ringing the outer horizon
+    ctx.strokeStyle = 'rgba(0,0,0,0.42)';
+    for (let i = 0; i < 42; i++) {
+      const a = (i / 42) * Math.PI * 2;
+      const dist = 56 + (i % 3) * 8;
+      const wx = Math.cos(a) * dist;
+      const wz = 25 + Math.sin(a) * dist;
+      const bBot = project(cam, { x: wx, y: 0, z: wz });
+      const bTop = project(cam, { x: wx + Math.sin(i * 1.9) * 1.4, y: 18 + (i % 4) * 4, z: wz });
+      if (!bBot || !bTop || bBot.x < -30 || bBot.x > width + 30) continue;
+      ctx.lineWidth = Math.max(1.4, Math.min(4.2, bBot.scale * 0.16));
+      ctx.beginPath();
+      ctx.moveTo(bBot.x, bBot.y);
+      ctx.lineTo(bTop.x, bTop.y);
+      ctx.stroke();
+      // Subtle leaf ticks
+      ctx.lineWidth = 1;
+      for (let k = 1; k <= 2; k++) {
+        const lx = bBot.x + (bTop.x - bBot.x) * (k * 0.32);
+        const ly = bBot.y + (bTop.y - bBot.y) * (k * 0.32);
+        ctx.beginPath();
+        ctx.moveTo(lx, ly);
+        ctx.lineTo(lx + (i % 2 === 0 ? 7 : -7), ly - 3);
+        ctx.stroke();
+      }
     }
-    if (!started) {
-      ctx.moveTo(pp.x, pp.y);
-      started = true;
-    } else {
-      ctx.lineTo(pp.x, pp.y);
+  } else if (backdrop === 'fortress') {
+    // Distant crenellated citadel ramparts
+    ctx.strokeStyle = 'rgba(0,0,0,0.42)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    let started = false;
+    for (let i = 0; i <= 48; i++) {
+      const a = (i / 48) * Math.PI * 2;
+      const dist = 96;
+      const merlon = i % 2 === 0 ? 11.5 : 7.5;
+      const breach = Math.sin(a * 4) > 0.72 ? 2.5 : merlon;
+      const pp = project(cam, { x: Math.cos(a) * dist, y: breach, z: 25 + Math.sin(a) * dist });
+      if (!pp || pp.x < -60 || pp.x > width + 60) { started = false; continue; }
+      if (!started) { ctx.moveTo(pp.x, pp.y); started = true; } else { ctx.lineTo(pp.x, pp.y); }
     }
+    ctx.stroke();
+  } else if (backdrop === 'sanctuary') {
+    // Floating concentric mystic ink seals high behind the sanctuary
+    const sealCenter = project(cam, { x: 0, y: 15, z: 95 });
+    if (sealCenter) {
+      ctx.strokeStyle = 'rgba(0,0,0,0.28)';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([7, 6]);
+      ctx.beginPath();
+      ctx.arc(sealCenter.x, sealCenter.y, Math.max(26, sealCenter.scale * 11), 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(sealCenter.x, sealCenter.y, Math.max(16, sealCenter.scale * 6.5), 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    // Distant tall sanctuary spires
+    ctx.strokeStyle = 'rgba(0,0,0,0.38)';
+    ctx.lineWidth = 1.4;
+    for (let i = 0; i < 12; i++) {
+      const a = (i / 12) * Math.PI * 2;
+      const wx = Math.cos(a) * 86;
+      const wz = 25 + Math.sin(a) * 86;
+      const p0 = project(cam, { x: wx, y: 0, z: wz });
+      const p1 = project(cam, { x: wx, y: 15 + (i % 2) * 5, z: wz });
+      if (!p0 || !p1) continue;
+      ctx.beginPath();
+      ctx.moveTo(p0.x, p0.y);
+      ctx.lineTo(p1.x, p1.y);
+      ctx.stroke();
+    }
+  } else if (backdrop === 'workshop') {
+    // Distant giant stalled gears & industrial foundry skyline
+    ctx.strokeStyle = 'rgba(0,0,0,0.34)';
+    ctx.lineWidth = 1.5;
+    for (const gx of [-32, 0, 34]) {
+      const gc = project(cam, { x: gx, y: gx === 0 ? 14 : 9, z: 98 });
+      if (!gc) continue;
+      const gr = Math.max(18, gc.scale * (gx === 0 ? 10 : 7));
+      ctx.setLineDash([8, 6]);
+      ctx.beginPath();
+      ctx.arc(gc.x, gc.y, gr, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.beginPath();
+      ctx.arc(gc.x, gc.y, gr * 0.45, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  } else {
+    // Forgotten Courtyard: panoramic mountain ridge line-art
+    ctx.strokeStyle = 'rgba(0,0,0,0.34)';
+    ctx.lineWidth = 1.25;
+    ctx.beginPath();
+    let started = false;
+    for (let i = 0; i <= 48; i++) {
+      const a = (i / 48) * Math.PI * 2;
+      const dist = 115;
+      const h =
+        Math.max(
+          0,
+          Math.sin(a * 5 + 0.6) * 7.5 + Math.cos(a * 9 - 1.1) * 4.5 + Math.sin(a * 3) * 3 + 6.5
+        );
+      const wx = 0 + Math.cos(a) * dist;
+      const wz = 25 + Math.sin(a) * dist;
+      const pp = project(cam, { x: wx, y: h, z: wz });
+      if (!pp || pp.x < -80 || pp.x > width + 80) {
+        started = false;
+        continue;
+      }
+      if (!started) {
+        ctx.moveTo(pp.x, pp.y);
+        started = true;
+      } else {
+        ctx.lineTo(pp.x, pp.y);
+      }
+    }
+    ctx.stroke();
   }
-  ctx.stroke();
 
-  // Subtle sparse arena boundary border (NO center dividing line, NO center court circle!)
+  // Arena outer boundary border (ZERO center dividing line, ZERO territory lines!)
   const hw = ARENA_HALF_WIDTH;
   ctx.strokeStyle = '#000000';
   ctx.lineWidth = 2.0;
@@ -286,37 +391,69 @@ function drawEnvironment(
   drawLine3D(ctx, cam, { x: -hw, y: 0, z: ARENA_Z_MIN }, { x: -hw, y: 0, z: ARENA_Z_MAX });
   drawLine3D(ctx, cam, { x: hw, y: 0, z: ARENA_Z_MIN }, { x: hw, y: 0, z: ARENA_Z_MAX });
 
-  // Low sketchbook fence stones/posts spaced around outer perimeter for spatial scale
+  // Perimeter posts themed per battleground
+  const postH =
+    arena.theme.borderStyle === 'bamboo_fence'
+      ? 1.55
+      : arena.theme.borderStyle === 'battlement'
+      ? 1.4
+      : arena.theme.borderStyle === 'lanterns'
+      ? 1.7
+      : 1.05;
   ctx.strokeStyle = 'rgba(0,0,0,0.6)';
-  ctx.lineWidth = 1.4;
+  ctx.lineWidth = arena.theme.borderStyle === 'battlement' ? 2.1 : 1.4;
   for (let x = -hw; x <= hw; x += 7) {
-    drawLine3D(ctx, cam, { x, y: 0, z: ARENA_Z_MIN }, { x, y: 1.05, z: ARENA_Z_MIN });
-    drawLine3D(ctx, cam, { x, y: 0, z: ARENA_Z_MAX }, { x, y: 1.05, z: ARENA_Z_MAX });
+    drawLine3D(ctx, cam, { x, y: 0, z: ARENA_Z_MIN }, { x, y: postH, z: ARENA_Z_MIN });
+    drawLine3D(ctx, cam, { x, y: 0, z: ARENA_Z_MAX }, { x, y: postH, z: ARENA_Z_MAX });
   }
   for (let z = ARENA_Z_MIN; z <= ARENA_Z_MAX; z += 7.5) {
-    drawLine3D(ctx, cam, { x: -hw, y: 0, z }, { x: -hw, y: 1.05, z });
-    drawLine3D(ctx, cam, { x: hw, y: 0, z }, { x: hw, y: 1.05, z });
+    drawLine3D(ctx, cam, { x: -hw, y: 0, z }, { x: -hw, y: postH, z });
+    drawLine3D(ctx, cam, { x: hw, y: 0, z }, { x: hw, y: postH, z });
   }
 
-  // Minimal hand-drawn ground marks (grass tufts, tiny pebbles, faint hairline cracks)
+  // Subtle decorative non-blocking ground patterns unique to each battleground
+  if (arena.theme.groundPattern === 'ink_rings') {
+    ctx.strokeStyle = 'rgba(0,0,0,0.18)';
+    ctx.lineWidth = 1.3;
+    ctx.setLineDash([7, 6]);
+    for (const rr of [5.5, 11.2]) {
+      ctx.beginPath();
+      let started = false;
+      for (let i = 0; i <= 32; i++) {
+        const a = (i / 32) * Math.PI * 2;
+        const p = project(cam, { x: Math.cos(a) * rr, y: 0.03, z: 24.5 + Math.sin(a) * rr });
+        if (!p) { started = false; continue; }
+        if (!started) { ctx.moveTo(p.x, p.y); started = true; } else { ctx.lineTo(p.x, p.y); }
+      }
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  } else if (arena.theme.groundPattern === 'gears') {
+    ctx.strokeStyle = 'rgba(0,0,0,0.16)';
+    ctx.lineWidth = 1.1;
+    drawLine3D(ctx, cam, { x: -hw + 2, y: 0.02, z: 13.5 }, { x: hw - 2, y: 0.02, z: 13.5 });
+    drawLine3D(ctx, cam, { x: -hw + 2, y: 0.02, z: 35.5 }, { x: hw - 2, y: 0.02, z: 35.5 });
+  }
+
+  // Minimal hand-drawn ground marks themed per battleground
   for (const gm of GROUND_MARKS) {
     const p = project(cam, { x: gm.x, y: 0, z: gm.z });
     if (!p || p.z > 65 || p.x < -20 || p.x > width + 20 || p.y < -20 || p.y > height + 20) continue;
     const sz = Math.max(2, Math.min(11, gm.s * p.scale * 0.19));
 
-    if (gm.kind === 'grass') {
+    if (arena.theme.groundPattern === 'bamboo_leaves' || gm.kind === 'grass') {
       ctx.strokeStyle = 'rgba(0,0,0,0.32)';
       ctx.lineWidth = 1.1;
       ctx.beginPath();
       ctx.moveTo(p.x, p.y);
-      ctx.lineTo(p.x - sz * 0.6, p.y - sz * 0.9);
+      ctx.lineTo(p.x - sz * 0.7, p.y - sz * 0.9);
       ctx.moveTo(p.x, p.y);
-      ctx.lineTo(p.x + sz * 0.1, p.y - sz * 1.15);
+      ctx.lineTo(p.x + sz * 0.2, p.y - sz * 1.15);
       ctx.moveTo(p.x, p.y);
-      ctx.lineTo(p.x + sz * 0.65, p.y - sz * 0.8);
+      ctx.lineTo(p.x + sz * 0.7, p.y - sz * 0.7);
       ctx.stroke();
-    } else if (gm.kind === 'pebble') {
-      ctx.strokeStyle = 'rgba(0,0,0,0.35)';
+    } else if (gm.kind === 'pebble' || arena.theme.groundPattern === 'rubble') {
+      ctx.strokeStyle = 'rgba(0,0,0,0.34)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.ellipse(p.x, p.y, sz * 0.55, sz * 0.25, 0, 0, Math.PI * 2);
@@ -628,8 +765,122 @@ function drawObstacle(
   cam: CameraBasis,
   obs: ArenaObstacle
 ): void {
-  if (obs.kind === 'crate' || obs.kind === 'wall') {
+  if (obs.kind === 'crate' || obs.kind === 'wall' || obs.kind === 'barricade' || obs.kind === 'machinery') {
     drawBoxObstacle(ctx, cam, obs);
+    if (obs.kind === 'machinery') {
+      const top = project(cam, { x: obs.x, y: obs.height * 0.55, z: obs.z - obs.halfD - 0.05 });
+      if (top) {
+        ctx.save();
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 1.3;
+        const r = Math.max(4, Math.min(13, top.scale * 0.42));
+        ctx.beginPath();
+        ctx.arc(top.x, top.y, r, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([2.5, 2.5]);
+        ctx.beginPath();
+        ctx.arc(top.x, top.y, r * 1.4, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+    } else if (obs.kind === 'barricade') {
+      const left = project(cam, { x: obs.x - obs.halfW * 0.8, y: 0.15, z: obs.z - obs.halfD });
+      const right = project(cam, { x: obs.x + obs.halfW * 0.8, y: obs.height * 0.9, z: obs.z - obs.halfD });
+      if (left && right) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(0,0,0,0.75)';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(left.x, left.y);
+        ctx.lineTo(right.x, right.y);
+        ctx.moveTo(left.x, right.y);
+        ctx.lineTo(right.x, left.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  } else if (obs.kind === 'bamboo' && obs.shape === 'box') {
+    drawBoxObstacle(ctx, cam, obs);
+    // Bamboo segment rings along fallen log
+    ctx.save();
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 1.4;
+    for (let u = -0.6; u <= 0.65; u += 0.4) {
+      drawLine3D(
+        ctx,
+        cam,
+        { x: obs.x + u * obs.halfW, y: obs.height, z: obs.z - obs.halfD },
+        { x: obs.x + u * obs.halfW, y: obs.height, z: obs.z + obs.halfD }
+      );
+    }
+    ctx.restore();
+  } else if (obs.kind === 'bamboo' && obs.shape === 'circle') {
+    // Tall bamboo stalk cluster
+    const offsets = [
+      { ox: -0.35, oz: -0.25, h: 1.0 },
+      { ox: 0.32, oz: 0.18, h: 0.88 },
+      { ox: -0.05, oz: 0.32, h: 0.95 },
+    ];
+    ctx.save();
+    for (const off of offsets) {
+      const b0 = project(cam, { x: obs.x + off.ox * obs.radius, y: 0, z: obs.z + off.oz * obs.radius });
+      const b1 = project(cam, { x: obs.x + off.ox * obs.radius + 0.25, y: obs.height * off.h, z: obs.z + off.oz * obs.radius });
+      if (!b0 || !b1) continue;
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = Math.max(3, Math.min(9, b0.scale * 0.24));
+      ctx.beginPath();
+      ctx.moveTo(b0.x, b0.y);
+      ctx.lineTo(b1.x, b1.y);
+      ctx.stroke();
+      // White node joints
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 1.4;
+      for (let k = 1; k <= 4; k++) {
+        const t = k * 0.2;
+        const nx = b0.x + (b1.x - b0.x) * t;
+        const ny = b0.y + (b1.y - b0.y) * t;
+        ctx.beginPath();
+        ctx.moveTo(nx - 4, ny);
+        ctx.lineTo(nx + 4, ny);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  } else if (obs.kind === 'monolith') {
+    if (obs.shape === 'box') {
+      drawBoxObstacle(ctx, cam, obs);
+    } else {
+      const base = project(cam, { x: obs.x, y: 0, z: obs.z });
+      const top = project(cam, { x: obs.x, y: obs.height, z: obs.z });
+      if (base && top) {
+        const rB = Math.max(5, obs.radius * base.scale * 0.85);
+        const rT = Math.max(3, obs.radius * top.scale * 0.62);
+        ctx.save();
+        ctx.fillStyle = '#000000';
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(base.x - rB, base.y);
+        ctx.lineTo(top.x - rT, top.y + rT * 0.4);
+        ctx.lineTo(top.x, top.y - rT * 0.8);
+        ctx.lineTo(top.x + rT, top.y + rT * 0.4);
+        ctx.lineTo(base.x + rB, base.y);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        // Crisp white vertical runic inscription
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 5]);
+        ctx.beginPath();
+        ctx.moveTo(top.x, top.y + rT * 0.9);
+        ctx.lineTo(base.x, base.y - rB * 0.6);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+    }
   } else if (obs.kind === 'pillar') {
     drawPillarObstacle(ctx, cam, obs);
   } else {
@@ -1488,7 +1739,263 @@ function drawStickFighter(
       ctx.ellipse(head.x, cy, headR * 1.35, headR * 0.85, -Math.sin(f.secondaryPhase * 0.6) * 0.55, 0, Math.PI * 2);
       ctx.stroke();
       ctx.setLineDash([]);
+    } else {
+      const style = COSMETICS[c]?.renderStyle;
+      const wave = Math.sin(f.secondaryPhase * 2.4);
+      ctx.lineWidth = Math.max(1.3, inkWidth * 0.62);
+      switch (style) {
+        case 'crown':
+          ctx.beginPath();
+          ctx.moveTo(head.x - headR * 1.05, head.y - headR * 0.85);
+          ctx.lineTo(head.x - headR * 0.78, head.y - headR * 1.78);
+          ctx.lineTo(head.x - headR * 0.28, head.y - headR * 1.25);
+          ctx.lineTo(head.x, head.y - headR * 2.0);
+          ctx.lineTo(head.x + headR * 0.28, head.y - headR * 1.25);
+          ctx.lineTo(head.x + headR * 0.78, head.y - headR * 1.78);
+          ctx.lineTo(head.x + headR * 1.05, head.y - headR * 0.85);
+          ctx.stroke();
+          break;
+        case 'horns':
+          ctx.beginPath();
+          ctx.moveTo(head.x - headR * 0.7, head.y - headR * 0.7);
+          ctx.quadraticCurveTo(head.x - headR * 1.55, head.y - headR * 1.45, head.x - headR * 1.1, head.y - headR * 2.05);
+          ctx.moveTo(head.x + headR * 0.7, head.y - headR * 0.7);
+          ctx.quadraticCurveTo(head.x + headR * 1.55, head.y - headR * 1.45, head.x + headR * 1.1, head.y - headR * 2.05);
+          ctx.stroke();
+          break;
+        case 'plume':
+          ctx.beginPath();
+          ctx.moveTo(head.x, head.y - headR * 0.95);
+          ctx.quadraticCurveTo(head.x + headR * (0.9 + wave * 0.2), head.y - headR * 1.95, head.x - headR * (0.55 - wave * 0.25), head.y - headR * 2.25);
+          ctx.quadraticCurveTo(head.x - headR * 0.15, head.y - headR * 1.55, head.x, head.y - headR * 0.95);
+          ctx.stroke();
+          break;
+        case 'visor':
+          ctx.lineWidth = Math.max(1.8, inkWidth * 0.82);
+          ctx.beginPath();
+          ctx.moveTo(head.x - headR * 0.9, head.y - headR * 0.12);
+          ctx.lineTo(head.x + headR * 0.9, head.y - headR * 0.12);
+          ctx.stroke();
+          break;
+        case 'mask':
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.moveTo(head.x - headR * 0.82, head.y - headR * 0.2);
+          ctx.lineTo(head.x + headR * 0.82, head.y - headR * 0.2);
+          ctx.lineTo(head.x + headR * 0.56, head.y + headR * 0.65);
+          ctx.lineTo(head.x, head.y + headR * 0.92);
+          ctx.lineTo(head.x - headR * 0.56, head.y + headR * 0.65);
+          ctx.closePath();
+          ctx.fill();
+          ctx.stroke();
+          ctx.fillStyle = strokeColor;
+          break;
+        case 'cloak': {
+          const swing = wave * headR * 0.26;
+          ctx.beginPath();
+          ctx.moveTo(shoulder.x - headR * 0.9, shoulder.y);
+          ctx.quadraticCurveTo(shoulder.x - headR * 1.65 + swing, shoulder.y + headR * 2.1, shoulder.x - headR * 1.1 + swing, shoulder.y + headR * 3.15);
+          ctx.moveTo(shoulder.x + headR * 0.9, shoulder.y);
+          ctx.quadraticCurveTo(shoulder.x + headR * 1.65 + swing, shoulder.y + headR * 2.1, shoulder.x + headR * 1.1 + swing, shoulder.y + headR * 3.15);
+          ctx.stroke();
+          break;
+        }
+        case 'armor':
+          ctx.beginPath();
+          ctx.moveTo(shoulder.x - headR * 0.95, shoulder.y + headR * 0.15);
+          ctx.lineTo(shoulder.x + headR * 0.95, shoulder.y + headR * 0.15);
+          ctx.lineTo(shoulder.x + headR * 0.72, shoulder.y + headR * 1.35);
+          ctx.lineTo(shoulder.x, shoulder.y + headR * 1.65);
+          ctx.lineTo(shoulder.x - headR * 0.72, shoulder.y + headR * 1.35);
+          ctx.closePath();
+          ctx.stroke();
+          break;
+        case 'scarf': {
+          const t1 = toScreen(leanX - 0.35 + wave * 0.2, headY - 0.14, isPlayer ? -0.4 : 0.4);
+          const t2 = toScreen(leanX - 0.88 + wave * 0.32, headY - 0.4, isPlayer ? -0.95 : 0.95);
+          ctx.lineWidth = Math.max(1.8, inkWidth * 0.85);
+          ctx.beginPath();
+          ctx.moveTo(head.x, head.y + headR * 0.55);
+          ctx.quadraticCurveTo(t1.x, t1.y, t2.x, t2.y);
+          ctx.stroke();
+          break;
+        }
+        case 'wings': {
+          const flap = wave * headR * 0.28;
+          ctx.beginPath();
+          ctx.moveTo(shoulder.x - headR * 0.55, shoulder.y + headR * 0.3);
+          ctx.quadraticCurveTo(shoulder.x - headR * 2.4, shoulder.y - headR * 0.95 + flap, shoulder.x - headR * 2.0, shoulder.y + headR * 1.25 + flap);
+          ctx.moveTo(shoulder.x + headR * 0.55, shoulder.y + headR * 0.3);
+          ctx.quadraticCurveTo(shoulder.x + headR * 2.4, shoulder.y - headR * 0.95 + flap, shoulder.x + headR * 2.0, shoulder.y + headR * 1.25 + flap);
+          ctx.stroke();
+          break;
+        }
+        case 'banner': {
+          const bx = shoulder.x + (isPlayer ? -headR * 1.25 : headR * 1.25);
+          ctx.beginPath();
+          ctx.moveTo(bx, shoulder.y + headR * 1.1);
+          ctx.lineTo(bx, head.y - headR * 2.2);
+          ctx.lineTo(bx + (isPlayer ? -headR * 1.25 : headR * 1.25), head.y - headR * 1.75 + wave * headR * 0.22);
+          ctx.lineTo(bx, head.y - headR * 1.25);
+          ctx.stroke();
+          break;
+        }
+        case 'pauldron':
+          ctx.beginPath();
+          ctx.arc(shoulder.x - headR * 0.95, shoulder.y + headR * 0.15, headR * 0.55, Math.PI, Math.PI * 2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(shoulder.x + headR * 0.95, shoulder.y + headR * 0.15, headR * 0.55, Math.PI, Math.PI * 2);
+          ctx.stroke();
+          break;
+        case 'gauntlet':
+          ctx.lineWidth = Math.max(2.1, inkWidth * 0.92);
+          ctx.beginPath();
+          ctx.arc(armL.x, armL.y, Math.max(2.6, headR * 0.35), 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(armR.x, armR.y, Math.max(2.6, headR * 0.35), 0, Math.PI * 2);
+          ctx.stroke();
+          break;
+        case 'orb':
+          for (let i = 0; i < 2; i++) {
+            const a = f.secondaryPhase * 1.9 + i * Math.PI;
+            const ox = shoulder.x + Math.cos(a) * headR * 2.05;
+            const oy = shoulder.y + Math.sin(a) * headR * 0.65;
+            ctx.beginPath();
+            ctx.arc(ox, oy, Math.max(2.2, headR * 0.28), 0, Math.PI * 2);
+            ctx.fill();
+          }
+          break;
+        case 'halo':
+          ctx.beginPath();
+          ctx.ellipse(head.x, head.y - headR * 1.45, headR * 1.35, headR * 0.34, 0, 0, Math.PI * 2);
+          ctx.stroke();
+          break;
+        case 'sigil':
+          ctx.setLineDash([3, 3]);
+          ctx.beginPath();
+          ctx.arc(head.x, head.y - headR * 0.05, headR * 1.65, f.secondaryPhase * 0.9, f.secondaryPhase * 0.9 + Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          break;
+        case 'orrery': {
+          const cy = head.y - headR * 1.65;
+          ctx.beginPath();
+          ctx.ellipse(head.x, cy, headR * 1.75, headR * 0.42, wave * 0.3, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([4, 3]);
+          ctx.beginPath();
+          ctx.ellipse(head.x, cy, headR * 1.25, headR * 0.8, -wave * 0.45, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          break;
+        }
+        case 'feathers':
+          for (const side of [-1, 1]) {
+            ctx.beginPath();
+            ctx.moveTo(shoulder.x + side * headR * 0.8, shoulder.y + headR * 0.25);
+            ctx.quadraticCurveTo(
+              shoulder.x + side * headR * 1.9,
+              shoulder.y - headR * 0.65 + wave * headR * 0.25,
+              shoulder.x + side * headR * 2.25,
+              shoulder.y + headR * 0.65 + wave * headR * 0.25
+            );
+            ctx.stroke();
+          }
+          break;
+        case 'waves':
+          ctx.beginPath();
+          ctx.arc(shoulder.x, shoulder.y + headR * 0.7, headR * 1.75, f.secondaryPhase * 1.6, f.secondaryPhase * 1.6 + Math.PI * 1.2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.arc(shoulder.x, shoulder.y + headR * 0.7, headR * 2.15, f.secondaryPhase * 1.6 + Math.PI, f.secondaryPhase * 1.6 + Math.PI * 2.1);
+          ctx.stroke();
+          break;
+        case 'gears': {
+          const gx = shoulder.x + headR * 1.8;
+          const gy = shoulder.y - headR * 0.25;
+          const gr = Math.max(3.5, headR * 0.5);
+          ctx.beginPath();
+          ctx.arc(gx, gy, gr, 0, Math.PI * 2);
+          ctx.stroke();
+          for (let i = 0; i < 6; i++) {
+            const a = f.secondaryPhase * 1.5 + (i * Math.PI) / 3;
+            ctx.beginPath();
+            ctx.moveTo(gx + Math.cos(a) * gr, gy + Math.sin(a) * gr);
+            ctx.lineTo(gx + Math.cos(a) * (gr + 2.5), gy + Math.sin(a) * (gr + 2.5));
+            ctx.stroke();
+          }
+          break;
+        }
+        case 'flasks':
+          for (let i = 0; i < 2; i++) {
+            const fx = shoulder.x + (i === 0 ? -headR * 1.35 : headR * 1.35);
+            const fy = shoulder.y + headR * 0.9;
+            ctx.beginPath();
+            ctx.arc(fx, fy, Math.max(2.4, headR * 0.34), 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.beginPath();
+            ctx.moveTo(fx, fy - headR * 0.34);
+            ctx.lineTo(fx, fy - headR * 0.68);
+            ctx.stroke();
+          }
+          break;
+        case 'spirit': {
+          const sa = f.secondaryPhase * 1.8;
+          const sx = head.x + Math.cos(sa) * headR * 1.95;
+          const sy = head.y - headR * 0.95 + Math.sin(sa * 2) * headR * 0.32;
+          ctx.beginPath();
+          ctx.arc(sx, sy, Math.max(2.8, headR * 0.38), 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.beginPath();
+          ctx.moveTo(sx, sy + headR * 0.38);
+          ctx.quadraticCurveTo(sx - headR * 0.25, sy + headR * 0.9, sx + headR * 0.1, sy + headR * 1.2);
+          ctx.stroke();
+          break;
+        }
+        case 'stars':
+          for (let i = 0; i < 3; i++) {
+            const a = f.secondaryPhase * 1.4 + (i * Math.PI * 2) / 3;
+            const stx = head.x + Math.cos(a) * headR * 1.9;
+            const sty = head.y - headR * 0.8 + Math.sin(a) * headR * 0.6;
+            const sz = Math.max(2.4, headR * 0.32);
+            ctx.beginPath();
+            ctx.moveTo(stx, sty - sz);
+            ctx.lineTo(stx + sz * 0.35, sty - sz * 0.35);
+            ctx.lineTo(stx + sz, sty);
+            ctx.lineTo(stx + sz * 0.35, sty + sz * 0.35);
+            ctx.lineTo(stx, sty + sz);
+            ctx.lineTo(stx - sz * 0.35, sty + sz * 0.35);
+            ctx.lineTo(stx - sz, sty);
+            ctx.lineTo(stx - sz * 0.35, sty - sz * 0.35);
+            ctx.closePath();
+            ctx.fill();
+          }
+          break;
+        default:
+          break;
+      }
     }
+    ctx.restore();
+  }
+
+  // Hiraya Dream Veil: rippling distortion arcs obscuring exact silhouette
+  if (alpha === 1 && f.dreamVeilTimer > 0 && !isDefeated) {
+    ctx.save();
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = Math.max(1.2, inkWidth * 0.48);
+    ctx.globalAlpha = Math.min(0.62, 0.28 + Math.sin(f.secondaryPhase * 8) * 0.14);
+    ctx.setLineDash([6, 5]);
+    const vr = headR * 2.55;
+    for (let i = 0; i < 3; i++) {
+      const a0 = f.secondaryPhase * (1.8 + i * 0.45) + i * 2.1;
+      const offX = Math.sin(f.secondaryPhase * 5 + i) * headR * 0.28;
+      ctx.beginPath();
+      ctx.arc(shoulder.x + offX, shoulder.y + (i - 1) * headR * 0.35, vr + i * 5, a0, a0 + Math.PI * 1.15);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
     ctx.restore();
   }
 
@@ -1746,6 +2253,88 @@ function drawProjectile(ctx: CanvasRenderingContext2D, cam: CameraBasis, p: Proj
     ctx.moveTo(center.x - rC * 0.85, center.y - rC * 0.45);
     ctx.lineTo(center.x, center.y - rC * 1.05);
     ctx.lineTo(center.x + rC * 0.85, center.y - rC * 0.45);
+    ctx.stroke();
+  }
+
+  // Sinag Light Lance / Prism Split beam: crisp double-line radiant needle
+  if (p.isLightLance || p.isPrismBeam) {
+    const len = Math.max(14, rScreen * (p.isLightLance ? 2.15 : 1.55));
+    const dir = p.vel.x !== 0 || p.vel.z !== 0 ? Math.atan2(p.vel.z, p.vel.x) : 0;
+    const vx = p.vel.x;
+    const vz = p.vel.z;
+    const vLen = Math.max(1e-3, Math.hypot(vx, vz));
+    const tailPt = project(cam, {
+      x: p.pos.x - (vx / vLen) * (p.isLightLance ? 2.2 : 1.35),
+      y: p.pos.y,
+      z: p.pos.z - (vz / vLen) * (p.isLightLance ? 2.2 : 1.35),
+    });
+    if (tailPt) {
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = strokeW + 3.2;
+      ctx.beginPath();
+      ctx.moveTo(tailPt.x, tailPt.y);
+      ctx.lineTo(center.x, center.y);
+      ctx.stroke();
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = Math.max(1.8, strokeW * (p.isLightLance ? 0.8 : 0.58));
+      ctx.beginPath();
+      ctx.moveTo(tailPt.x, tailPt.y);
+      ctx.lineTo(center.x, center.y);
+      ctx.stroke();
+    }
+    ctx.lineWidth = Math.max(1.2, strokeW * 0.4);
+    ctx.strokeStyle = '#000000';
+    ctx.beginPath();
+    ctx.moveTo(center.x - len * 0.35, center.y);
+    ctx.lineTo(center.x + len * 0.35, center.y);
+    ctx.moveTo(center.x, center.y - Math.max(6, rScreen * 0.68));
+    ctx.lineTo(center.x, center.y + Math.max(6, rScreen * 0.68));
+    ctx.stroke();
+    void dir;
+  }
+
+  // Bituin Star Shot: crisp 4-point astral star silhouette
+  if (p.isStarShot) {
+    const sr = Math.max(8, rScreen * 1.15);
+    const rot = p.age * 3.8;
+    ctx.fillStyle = '#000000';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    for (let k = 0; k < 8; k++) {
+      const a = rot + (k * Math.PI) / 4;
+      const rr = k % 2 === 0 ? sr : sr * 0.34;
+      const px = center.x + Math.cos(a) * rr;
+      const py = center.y + Math.sin(a) * rr;
+      if (k === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+
+  // Hiraya Wandering Ink: dashed drift ring while turn is armed
+  if (p.wanderingTurnLeft && p.wanderingTurnLeft > 0) {
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 1.3;
+    ctx.setLineDash([4, 4]);
+    ctx.beginPath();
+    ctx.arc(center.x, center.y, rScreen * 1.25, p.age * 4, p.age * 4 + Math.PI * 1.45);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Kislap Zigzag Shot: sharp erratic zig tick mark while turns remain
+  if (p.zigzagTurnsLeft && p.zigzagTurnsLeft > 0) {
+    const zr = Math.max(7, rScreen * 0.92);
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(center.x - zr, center.y - zr * 0.5);
+    ctx.lineTo(center.x - zr * 0.35, center.y - zr * 0.95);
+    ctx.lineTo(center.x + zr * 0.35, center.y - zr * 0.35);
+    ctx.lineTo(center.x + zr, center.y - zr * 0.85);
     ctx.stroke();
   }
 
@@ -2152,6 +2741,32 @@ function drawGravityWell(ctx: CanvasRenderingContext2D, cam: CameraBasis, gw: Gr
       ctx.moveTo(mx + Math.cos(a - 0.55) * -7, my + Math.sin(a - 0.55) * -7);
       ctx.lineTo(mx + Math.cos(a) * 6, my + Math.sin(a) * 6);
       ctx.lineTo(mx + Math.cos(a + 0.55) * -7, my + Math.sin(a + 0.55) * -7);
+      ctx.stroke();
+    }
+  } else if (gw.isGravityStar) {
+    // Bituin Gravity Star: 4-point astral core + inward pull chevrons
+    const sr = Math.max(7, r * 0.24);
+    ctx.fillStyle = '#000000';
+    ctx.beginPath();
+    for (let k = 0; k < 8; k++) {
+      const a = gw.spinAngle * 0.7 + (k * Math.PI) / 4;
+      const rr = k % 2 === 0 ? sr : sr * 0.34;
+      const px = c.x + Math.cos(a) * rr;
+      const py = c.y + Math.sin(a) * rr;
+      if (k === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.closePath();
+    ctx.fill();
+    ctx.lineWidth = 1.6;
+    for (let k = 0; k < 4; k++) {
+      const a = gw.spinAngle * 0.45 + (k * Math.PI) / 2;
+      const mx = c.x + Math.cos(a) * r * 0.78;
+      const my = c.y + Math.sin(a) * r * 0.78;
+      ctx.beginPath();
+      ctx.moveTo(mx + Math.cos(a - 0.5) * 6, my + Math.sin(a - 0.5) * 6);
+      ctx.lineTo(mx - Math.cos(a) * 5, my - Math.sin(a) * 5);
+      ctx.lineTo(mx + Math.cos(a + 0.5) * 6, my + Math.sin(a + 0.5) * 6);
       ctx.stroke();
     }
   } else {
@@ -3554,6 +4169,15 @@ function drawDecoy(ctx: CanvasRenderingContext2D, cam: CameraBasis, d: DecoyEnti
     flowStateCharge: 0,
     lastAlchemySkill: '',
     reactiveReady: false,
+    reverieTimer: 0,
+    dreamVeilTimer: 0,
+    dreamscapeTimer: 0,
+    radiantFocusStacks: 0,
+    radiantFocusDecayTimer: 0,
+    orbitStarCooldown: 0,
+    chaosCircuitTimer: 0,
+    chaosCircuitStepTimer: 0,
+    chaosCircuitHopsLeft: 0,
   };
   const flicker = 0.48 + Math.sin(d.life * 18) * 0.14;
   ctx.save();
@@ -3806,6 +4430,345 @@ function drawOffscreenOpponentArrow(
   ctx.restore();
 }
 
+function drawFourPointStar(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  rot: number,
+  fill: string,
+  stroke: string,
+  lineWidth = 1.5
+): void {
+  ctx.beginPath();
+  for (let k = 0; k < 8; k++) {
+    const a = rot + (k * Math.PI) / 4;
+    const rr = k % 2 === 0 ? r : r * 0.34;
+    const px = x + Math.cos(a) * rr;
+    const py = y + Math.sin(a) * rr;
+    if (k === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = lineWidth;
+  ctx.stroke();
+}
+
+function drawFalseGround(ctx: CanvasRenderingContext2D, cam: CameraBasis, fg: FalseGroundEntity): void {
+  const base = project(cam, { x: fg.pos.x, y: 0.04, z: fg.pos.z });
+  if (!base) return;
+  const r = Math.max(14, fg.radius * base.scale);
+  const fade = Math.min(1, (fg.maxLife - fg.life) / 0.65);
+  ctx.save();
+  ctx.globalAlpha = fade * (0.62 + Math.sin(fg.life * 9) * 0.14);
+  ctx.strokeStyle = '#000000';
+  ctx.fillStyle = 'rgba(0,0,0,0.08)';
+  ctx.lineWidth = 1.8;
+  ctx.setLineDash([8, 5]);
+  ctx.beginPath();
+  ctx.ellipse(base.x, base.y, r, r * 0.32, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  ctx.setLineDash([]);
+  // Illusionary fracture cross-lines resembling a trap floor
+  ctx.lineWidth = 1.25;
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2 + 0.35;
+    ctx.beginPath();
+    ctx.moveTo(base.x + Math.cos(a) * r * 0.18, base.y + Math.sin(a) * r * 0.06);
+    ctx.lineTo(base.x + Math.cos(a + 0.14) * r * 0.56, base.y + Math.sin(a + 0.14) * r * 0.18);
+    ctx.lineTo(base.x + Math.cos(a - 0.08) * r * 0.88, base.y + Math.sin(a - 0.08) * r * 0.28);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawFalseIndicator(ctx: CanvasRenderingContext2D, cam: CameraBasis, fi: FalseIndicatorEntity): void {
+  const fade = Math.min(1, (fi.maxLife - fi.life) / 0.35);
+  ctx.save();
+  ctx.globalAlpha = fade * 0.72;
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = 1.8;
+  ctx.setLineDash([6, 4]);
+  if (fi.kind === 'circle') {
+    const c = project(cam, { x: fi.pos.x, y: 0.06, z: fi.pos.z });
+    if (c) {
+      const r = Math.max(12, fi.radius * c.scale);
+      const pulse = 0.82 + 0.18 * (fi.life / Math.max(0.1, fi.maxLife));
+      ctx.beginPath();
+      ctx.ellipse(c.x, c.y, r * pulse, r * 0.32 * pulse, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.moveTo(c.x - r * 0.45, c.y);
+      ctx.lineTo(c.x + r * 0.45, c.y);
+      ctx.moveTo(c.x, c.y - r * 0.15);
+      ctx.lineTo(c.x, c.y + r * 0.15);
+      ctx.stroke();
+    }
+  } else {
+    const a = project(cam, { x: fi.pos.x, y: 0.06, z: fi.pos.z });
+    const b = project(cam, { x: fi.pos.x + fi.dirX * fi.radius * 3.2, y: 0.06, z: fi.pos.z + fi.dirZ * fi.radius * 3.2 });
+    if (a && b) {
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+      ctx.beginPath();
+      ctx.arc(b.x, b.y, 7, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+  }
+  ctx.setLineDash([]);
+  ctx.restore();
+}
+
+function drawFlashBurst(ctx: CanvasRenderingContext2D, cam: CameraBasis, fb: FlashBurstEntity): void {
+  const c = project(cam, fb.pos);
+  if (!c) return;
+  const t = Math.min(1, fb.life / Math.max(0.05, fb.maxLife));
+  const r = Math.max(14, fb.radius * c.scale * (0.45 + t * 0.72));
+  ctx.save();
+  ctx.globalAlpha = Math.max(0, 1 - t);
+  // Stark monochrome flash disc + radial starburst spikes
+  ctx.fillStyle = t < 0.32 ? '#ffffff' : 'rgba(255,255,255,0.6)';
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = Math.max(1.4, 3.8 * (1 - t));
+  ctx.beginPath();
+  ctx.arc(c.x, c.y, r * 0.78, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2 + t * 0.4;
+    const inner = r * (i % 2 === 0 ? 0.48 : 0.65);
+    const outer = r * (i % 2 === 0 ? 1.25 : 0.98);
+    ctx.beginPath();
+    ctx.moveTo(c.x + Math.cos(a) * inner, c.y + Math.sin(a) * inner);
+    ctx.lineTo(c.x + Math.cos(a) * outer, c.y + Math.sin(a) * outer);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawSolarBreak(ctx: CanvasRenderingContext2D, cam: CameraBasis, sb: SolarBreakEntity): void {
+  const base = project(cam, { x: sb.pos.x, y: 0.05, z: sb.pos.z });
+  if (!base) return;
+  const r = Math.max(18, sb.radius * base.scale);
+  ctx.save();
+  if (!sb.detonated) {
+    const prog = 1 - Math.max(0, sb.telegraphTimer / Math.max(0.05, sb.telegraphMax));
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 2.2;
+    ctx.setLineDash([8, 5]);
+    ctx.beginPath();
+    ctx.ellipse(base.x, base.y, r, r * 0.32, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = 'rgba(0,0,0,0.09)';
+    ctx.beginPath();
+    ctx.ellipse(base.x, base.y, r * prog, r * 0.32 * prog, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+    // Converging sun rays
+    ctx.lineWidth = 1.4;
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + prog * 1.4;
+      ctx.beginPath();
+      ctx.moveTo(base.x + Math.cos(a) * r, base.y + Math.sin(a) * r * 0.32);
+      ctx.lineTo(base.x + Math.cos(a) * r * 0.45, base.y + Math.sin(a) * r * 0.14);
+      ctx.stroke();
+    }
+  } else {
+    const fade = Math.max(0, sb.activeTimer / Math.max(0.05, sb.activeMax));
+    const top = project(cam, { x: sb.pos.x, y: 15, z: sb.pos.z });
+    ctx.globalAlpha = fade;
+    if (top) {
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      ctx.moveTo(base.x - r * 0.72, base.y);
+      ctx.lineTo(top.x - r * 0.56, top.y);
+      ctx.lineTo(top.x + r * 0.56, top.y);
+      ctx.lineTo(base.x + r * 0.72, base.y);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(base.x - r * 0.32, base.y);
+      ctx.lineTo(top.x - r * 0.24, top.y);
+      ctx.lineTo(top.x + r * 0.24, top.y);
+      ctx.lineTo(base.x + r * 0.32, base.y);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.ellipse(base.x, base.y, r * (1.05 + (1 - fade) * 0.32), r * 0.34 * (1.05 + (1 - fade) * 0.32), 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawOrbitStar(
+  ctx: CanvasRenderingContext2D,
+  cam: CameraBasis,
+  os: OrbitStarEntity,
+  owner: FighterState
+): void {
+  const worldPos: Vec3 = {
+    x: owner.pos.x + Math.cos(os.angle) * os.orbitRadius,
+    y: owner.pos.y + os.orbitHeight,
+    z: owner.pos.z + Math.sin(os.angle) * os.orbitRadius,
+  };
+  const c = project(cam, worldPos);
+  if (!c) return;
+  const r = Math.max(6, (os.kind === 'passive' ? 0.36 : os.kind === 'formation' ? 0.42 : 0.34) * c.scale);
+  ctx.save();
+  const flash = os.hitFlashTimer > 0 && Math.floor(os.hitFlashTimer * 30) % 2 === 0;
+  drawFourPointStar(
+    ctx,
+    c.x,
+    c.y,
+    r,
+    os.life * 2.4,
+    flash ? '#ffffff' : '#000000',
+    flash ? '#000000' : '#ffffff',
+    1.8
+  );
+  if (os.kind === 'formation' && os.launchTimer > 0 && os.launchTimer < 0.35) {
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.arc(c.x, c.y, r * 1.55, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawStarfallMark(ctx: CanvasRenderingContext2D, cam: CameraBasis, sm: StarfallMarkEntity): void {
+  const base = project(cam, { x: sm.pos.x, y: 0.05, z: sm.pos.z });
+  if (!base) return;
+  const r = Math.max(12, sm.radius * base.scale);
+  ctx.save();
+  if (!sm.dropped) {
+    const prog = 1 - Math.max(0, sm.delayTimer / Math.max(0.05, sm.delayMax));
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 1.9;
+    ctx.beginPath();
+    ctx.ellipse(base.x, base.y, r, r * 0.32, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.ellipse(base.x, base.y, r * prog, r * 0.32 * prog, 0, 0, Math.PI * 2);
+    ctx.stroke();
+    const dropY = 10 * (1 - prog);
+    const starPt = project(cam, { x: sm.pos.x, y: Math.max(0.2, dropY), z: sm.pos.z });
+    if (starPt) {
+      drawFourPointStar(ctx, starPt.x, starPt.y, Math.max(6, 0.38 * starPt.scale), sm.life * 6, '#000000', '#ffffff', 1.4);
+      ctx.setLineDash([4, 4]);
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(starPt.x, starPt.y);
+      ctx.lineTo(base.x, base.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+  } else {
+    const fade = Math.max(0, 1 - sm.life / Math.max(0.05, sm.maxLife));
+    ctx.globalAlpha = fade;
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.ellipse(base.x, base.y, r * (1.1 + (1 - fade) * 0.35), r * 0.34 * (1.1 + (1 - fade) * 0.35), 0, 0, Math.PI * 2);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawBlinkTrail(ctx: CanvasRenderingContext2D, cam: CameraBasis, bt: BlinkTrailEntity, ref: FighterState): void {
+  const fade = Math.max(0, 1 - bt.life / Math.max(0.05, bt.maxLife));
+  drawStickFighter(ctx, cam, ref, fade * 0.42, bt.pos);
+}
+
+function drawSwapMark(ctx: CanvasRenderingContext2D, cam: CameraBasis, sm: SwapMarkEntity, owner: FighterState): void {
+  const base = project(cam, { x: sm.pos.x, y: 0.06, z: sm.pos.z });
+  const center = project(cam, { x: sm.pos.x, y: sm.pos.y + 1.05, z: sm.pos.z });
+  const ownerPt = project(cam, { x: owner.pos.x, y: owner.pos.y + 1.1, z: owner.pos.z });
+  if (!base || !center) return;
+  const fade = Math.min(1, (sm.maxLife - sm.life) / 0.5);
+  const r = Math.max(9, 0.52 * center.scale);
+  ctx.save();
+  ctx.globalAlpha = fade;
+  // Subtle dashed tether to owner showing swap link is armed
+  if (ownerPt) {
+    ctx.strokeStyle = 'rgba(0,0,0,0.34)';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([5, 6]);
+    ctx.beginPath();
+    ctx.moveTo(ownerPt.x, ownerPt.y);
+    ctx.lineTo(center.x, center.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = 2.0;
+  ctx.beginPath();
+  ctx.ellipse(base.x, base.y, r * 1.1, r * 0.35, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  // Spinning diamond beacon
+  ctx.translate(center.x, center.y);
+  ctx.rotate(sm.spinAngle);
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.moveTo(0, -r);
+  ctx.lineTo(r * 0.68, 0);
+  ctx.lineTo(0, r);
+  ctx.lineTo(-r * 0.68, 0);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#000000';
+  ctx.beginPath();
+  ctx.arc(0, 0, Math.max(2.5, r * 0.24), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawChaosMarker(ctx: CanvasRenderingContext2D, cam: CameraBasis, cm: ChaosMarkerEntity): void {
+  const c = project(cam, { x: cm.pos.x, y: cm.pos.y + 0.9, z: cm.pos.z });
+  const base = project(cam, { x: cm.pos.x, y: 0.05, z: cm.pos.z });
+  if (!c) return;
+  const fade = Math.min(1, (cm.maxLife - cm.life) / 0.4);
+  const r = Math.max(8, 0.46 * c.scale);
+  ctx.save();
+  ctx.globalAlpha = fade;
+  if (base) {
+    ctx.strokeStyle = 'rgba(0,0,0,0.4)';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([3, 4]);
+    ctx.beginPath();
+    ctx.moveTo(base.x, base.y);
+    ctx.lineTo(c.x, c.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+  ctx.strokeStyle = '#000000';
+  ctx.fillStyle = '#000000';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.moveTo(c.x, c.y - r);
+  ctx.lineTo(c.x + r, c.y);
+  ctx.lineTo(c.x, c.y + r);
+  ctx.lineTo(c.x - r, c.y);
+  ctx.closePath();
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(c.x, c.y, Math.max(2.6, r * 0.34), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
 export function renderBattlefield(
   ctx: CanvasRenderingContext2D,
   engine: GameEngine,
@@ -3817,8 +4780,44 @@ export function renderBattlefield(
 
   const cam = buildCameraBasis(engine, width, height);
 
-  // 1. Minimal open sketchbook arena environment (no center line or court markings!)
-  drawEnvironment(ctx, cam, width, height);
+  const activeArena = getArenaDef(engine.currentArenaId);
+  // 1. Monochrome battleground environment (zero center line or territory markings!)
+  drawEnvironment(ctx, cam, width, height, activeArena);
+
+  // 1b. Telegraphed Inkfall Sanctuary Ink Surge hazard
+  if (engine.activeArenaHazard) {
+    const hz = engine.activeArenaHazard;
+    for (const sp of hz.spots) {
+      const bp = project(cam, { x: sp.x, y: 0.05, z: sp.z });
+      if (!bp) continue;
+      const r = Math.max(14, hz.radius * bp.scale);
+      ctx.save();
+      if (!hz.detonated) {
+        const prog = 1 - Math.max(0, hz.telegraphLeft / Math.max(0.05, hz.telegraphMax));
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 2.0;
+        ctx.setLineDash([7, 5]);
+        ctx.beginPath();
+        ctx.ellipse(bp.x, bp.y, r, r * 0.32, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.fillStyle = 'rgba(0,0,0,0.08)';
+        ctx.beginPath();
+        ctx.ellipse(bp.x, bp.y, r * prog, r * 0.32 * prog, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        const fade = Math.max(0, hz.burstTimer / 0.48);
+        ctx.globalAlpha = fade;
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 3.2;
+        ctx.beginPath();
+        ctx.ellipse(bp.x, bp.y, r * (1.05 + (1 - fade) * 0.3), r * 0.33 * (1.05 + (1 - fade) * 0.3), 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  }
 
   // 2. Ground ink splats fading from recent impacts
   for (const sp of engine.splats) {
@@ -3918,6 +4917,79 @@ export function renderBattlefield(
   for (const az of engine.alchemyZones) {
     drawAlchemyZone(ctx, cam, az);
   }
+  for (const fg of engine.falseGrounds) {
+    drawFalseGround(ctx, cam, fg);
+  }
+  for (const fi of engine.falseIndicators) {
+    drawFalseIndicator(ctx, cam, fi);
+  }
+  for (const sm of engine.starfallMarks) {
+    drawStarfallMark(ctx, cam, sm);
+  }
+  // Connect Kislap Chaos Circuit markers with dashed ink circuit lines
+  if (engine.chaosMarkers.length >= 2) {
+    ctx.save();
+    ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+    ctx.lineWidth = 1.4;
+    ctx.setLineDash([5, 5]);
+    for (let i = 0; i < engine.chaosMarkers.length; i++) {
+      const a = project(cam, {
+        x: engine.chaosMarkers[i].pos.x,
+        y: engine.chaosMarkers[i].pos.y + 0.9,
+        z: engine.chaosMarkers[i].pos.z,
+      });
+      const b = project(cam, {
+        x: engine.chaosMarkers[(i + 1) % engine.chaosMarkers.length].pos.x,
+        y: engine.chaosMarkers[(i + 1) % engine.chaosMarkers.length].pos.y + 0.9,
+        z: engine.chaosMarkers[(i + 1) % engine.chaosMarkers.length].pos.z,
+      });
+      if (!a || !b) continue;
+      ctx.beginPath();
+      ctx.moveTo(a.x, a.y);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+  // Connect Bituin Celestial Formation orbit stars with constellation lines
+  const formationGroups = new Map<number, OrbitStarEntity[]>();
+  for (const os of engine.orbitStars) {
+    if (os.kind === 'formation' && os.groupId !== undefined) {
+      const list = formationGroups.get(os.groupId) ?? [];
+      list.push(os);
+      formationGroups.set(os.groupId, list);
+    }
+  }
+  formationGroups.forEach((group) => {
+    if (group.length < 2) return;
+    const owner = group[0].owner === 'player' ? engine.player : engine.opponent;
+    ctx.save();
+    ctx.strokeStyle = 'rgba(0,0,0,0.38)';
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([4, 4]);
+    for (let i = 0; i < group.length; i++) {
+      const sa = group[i];
+      const sb = group[(i + 1) % group.length];
+      const pa = project(cam, {
+        x: owner.pos.x + Math.cos(sa.angle) * sa.orbitRadius,
+        y: owner.pos.y + sa.orbitHeight,
+        z: owner.pos.z + Math.sin(sa.angle) * sa.orbitRadius,
+      });
+      const pb = project(cam, {
+        x: owner.pos.x + Math.cos(sb.angle) * sb.orbitRadius,
+        y: owner.pos.y + sb.orbitHeight,
+        z: owner.pos.z + Math.sin(sb.angle) * sb.orbitRadius,
+      });
+      if (!pa || !pb) continue;
+      ctx.beginPath();
+      ctx.moveTo(pa.x, pa.y);
+      ctx.lineTo(pb.x, pb.y);
+      ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    ctx.restore();
+  });
   for (const w of engine.waves) {
     if (w.kind === 'undertow') drawWave(ctx, cam, w);
   }
@@ -4021,9 +5093,55 @@ export function renderBattlefield(
     });
   }
 
+  for (const bt of engine.blinkTrails) {
+    const ref = bt.owner === 'player' ? engine.player : engine.opponent;
+    const btd = dot3({ x: bt.pos.x - cam.pos.x, y: bt.pos.y - cam.pos.y, z: bt.pos.z - cam.pos.z }, cam.forward);
+    items.push({ depth: btd, draw: () => drawBlinkTrail(ctx, cam, bt, ref) });
+  }
+
+  for (const sm of engine.swapMarks) {
+    const owner = sm.owner === 'player' ? engine.player : engine.opponent;
+    const smd = dot3({ x: sm.pos.x - cam.pos.x, y: sm.pos.y - cam.pos.y, z: sm.pos.z - cam.pos.z }, cam.forward);
+    items.push({ depth: smd, draw: () => drawSwapMark(ctx, cam, sm, owner) });
+  }
+
+  for (const cm of engine.chaosMarkers) {
+    const cmd = dot3({ x: cm.pos.x - cam.pos.x, y: cm.pos.y - cam.pos.y, z: cm.pos.z - cam.pos.z }, cam.forward);
+    items.push({ depth: cmd, draw: () => drawChaosMarker(ctx, cam, cm) });
+  }
+
+  for (const os of engine.orbitStars) {
+    const owner = os.owner === 'player' ? engine.player : engine.opponent;
+    const ox = owner.pos.x + Math.cos(os.angle) * os.orbitRadius;
+    const oy = owner.pos.y + os.orbitHeight;
+    const oz = owner.pos.z + Math.sin(os.angle) * os.orbitRadius;
+    const osd = dot3({ x: ox - cam.pos.x, y: oy - cam.pos.y, z: oz - cam.pos.z }, cam.forward);
+    items.push({ depth: osd, draw: () => drawOrbitStar(ctx, cam, os, owner) });
+  }
+
+  const playerDreamDistorted = engine.player.dreamscapeTimer > 0;
   for (const pr of engine.projectiles) {
     const d = dot3({ x: pr.pos.x - cam.pos.x, y: pr.pos.y - cam.pos.y, z: pr.pos.z - cam.pos.z }, cam.forward);
     items.push({ depth: d, draw: () => drawProjectile(ctx, cam, pr) });
+    // Hiraya Dreamscape: distort opponent's view of incoming projectiles with monochrome ghost offsets
+    if (playerDreamDistorted && pr.owner === 'opponent') {
+      const shiftX = Math.sin(engine.matchTime * 9 + pr.id * 2.1) * 1.65;
+      const shiftY = Math.cos(engine.matchTime * 7 + pr.id * 1.7) * 0.45;
+      const ghost: Projectile = {
+        ...pr,
+        pos: { x: pr.pos.x + shiftX, y: pr.pos.y + shiftY, z: pr.pos.z + 0.3 },
+        trail: [],
+      };
+      items.push({
+        depth: d + 0.1,
+        draw: () => {
+          ctx.save();
+          ctx.globalAlpha = 0.42;
+          drawProjectile(ctx, cam, ghost);
+          ctx.restore();
+        },
+      });
+    }
   }
 
   for (const pt of engine.particles) {
@@ -4039,6 +5157,12 @@ export function renderBattlefield(
   }
   for (const beam of engine.starfallBeams) {
     drawStarfallBeam(ctx, cam, beam);
+  }
+  for (const sb of engine.solarBreaks) {
+    drawSolarBreak(ctx, cam, sb);
+  }
+  for (const fb of engine.flashBursts) {
+    drawFlashBurst(ctx, cam, fb);
   }
 
   // 5. Floating combat callouts

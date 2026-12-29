@@ -58,6 +58,21 @@ export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
   const matchedSkill: SkillDef | null = analysis.best?.skill ?? null;
 
   const charDef = CHARACTERS[characterId];
+  const activeSkills: ReadonlyArray<SkillDef> =
+    equippedSkills && equippedSkills.length === 3
+      ? equippedSkills.map((es, i) => ({
+          ...charDef.skills[i],
+          id: es.id,
+          name: es.name,
+          shortName: es.shortName,
+          pattern: es.pattern,
+          patternLabel: es.patternLabel,
+          patternHint: es.patternHint,
+          patternSvgPath: es.patternSvgPath,
+          minInk: es.minInk,
+          cooldown: es.cooldownMax,
+        }))
+      : charDef.skills;
 
   const computeCost = (lenPx: number): number => {
     const canon = Math.max(120, Math.min(sizeRef.current.w, sizeRef.current.h));
@@ -108,7 +123,7 @@ export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
     ctx.lineJoin = 'round';
 
     const liveAnalysis =
-      pts.length >= 7 ? analyzeCharacterSkill(pts, charDef.skills) : null;
+      pts.length >= 7 ? analyzeCharacterSkill(pts, activeSkills) : null;
     const matched = liveAnalysis?.best?.skill ?? null;
 
     // Double ink echo highlight if active stroke currently matches character special pattern
@@ -289,7 +304,7 @@ export const DrawingCanvas: React.FC<DrawingCanvasProps> = ({
     setLiveCost(estCost);
     setAnalysis(
       pts.length >= 7
-        ? analyzeCharacterSkill(pts, charDef.skills)
+        ? analyzeCharacterSkill(pts, activeSkills)
         : { best: null, ambiguous: false, confidence: 0 }
     );
     onPreviewChange?.(pts.slice(), sizeRef.current.w, sizeRef.current.h);

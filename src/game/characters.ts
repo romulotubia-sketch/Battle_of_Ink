@@ -16,7 +16,7 @@ export const GRAVITY = 28.0;
 export const BASE_PROJECTILE_SPEED = 39.0;
 export const DAMAGE_PER_POWER = 0.48;
 
-const PATTERN_META: Record<
+export const PATTERN_META: Record<
   SpecialPatternId,
   { label: string; hint: string; svg: string }
 > = {
@@ -87,7 +87,6 @@ function plannedSkill(
     cooldown,
     desc,
     tradeoff,
-    planned: true,
   };
 }
 
@@ -129,11 +128,11 @@ function definePlannedHero(cfg: PlannedHeroConfig): CharacterDef {
     name: cfg.name,
     subtitle: cfg.subtitle,
     role: cfg.role,
-    abilityStatus: 'planned',
+    abilityStatus: 'implemented',
     passiveName: cfg.passiveName,
     passiveDesc: cfg.passiveDesc,
     skills: cfg.skills,
-    ultimate: { ...cfg.ultimate, planned: true },
+    ultimate: { ...cfg.ultimate },
     specialName: s1.name,
     specialDesc: s1.desc,
     specialPattern: s1.pattern,
@@ -1170,21 +1169,21 @@ export const CHARACTERS: Record<CharacterId, CharacterDef> = {
     highPowerBonusMultiplier: 1.04,
   },
 
-  // ===== 8 REMAINING NEW HEROES (STAGE 1: PLAYABLE FREEHAND; KITS PLANNED) =====
+  // ===== DREAMWEAVER, RADIANT, ASTRALIST, TRICKSTER (IMPLEMENTED) =====
 
   dreamweaver: definePlannedHero({
     id: 'dreamweaver',
     name: 'Hiraya',
     subtitle: 'Dreamweaver',
-    role: 'Drift & Daze Control',
-    passiveName: 'Lucid Drift',
-    passiveDesc: 'Planned: Gently slows gravity during descent for aerial casting.',
+    role: 'Illusion & Distortion',
+    passiveName: 'Reverie',
+    passiveDesc: 'Successfully avoiding an attack briefly improves the next illusion ability.',
     skills: [
-      plannedSkill('lullaby_mist', 'skill1', 'Lullaby Mist', 'Mist', 'spiral', 18, 8.0, 'Soft ink haze briefly dulling opponent dash recovery.', 'Minimal direct HP impact.'),
-      plannedSkill('dream_snare', 'skill2', 'Dream Snare', 'Snare', 'circle', 18, 8.0, 'Floating bubble that briefly tethers whoever touches it.', 'Slow travel speed; easily clashed.'),
-      plannedSkill('nightmare_flicker', 'skill3', 'Nightmare Flicker', 'Flicker', 'caret', 16, 6.0, 'Erratically weaving bolt with bobbing altitude.', 'Lower clash power than straight casts.'),
+      plannedSkill('lullaby_mist', 'skill1', 'Dream Veil', 'Veil', 'spiral', 16, 7.5, 'Creates temporary visual distortion around Hiraya that disrupts incoming aim.', 'Short duration; does not block straight casts.'),
+      plannedSkill('dream_snare', 'skill2', 'Wandering Ink', 'Wander', 'circle', 17, 7.0, 'Creates a drifting ink projectile that sharply changes direction once mid-flight.', 'Moderate initial speed before turning.'),
+      plannedSkill('nightmare_flicker', 'skill3', 'False Ground', 'False', 'caret', 16, 8.0, 'Creates a temporary visual floor illusion that looks hazardous but does not block movement.', 'Deals no direct damage; relies on mindgames.'),
     ],
-    ultimate: { id: 'endless_slumber', name: 'Endless Slumber', inkCost: 34, cooldown: 16.5, desc: 'Expanding dream dome that temporarily locks enemy special patterns.', tradeoff: 'Slow expansion leaves room to escape.' },
+    ultimate: { id: 'endless_slumber', name: 'Dreamscape', inkCost: 34, cooldown: 16.0, desc: 'Distorts the opponent\'s view of projectiles and creates multiple false attack indicators.', tradeoff: 'Relies on confusion rather than heavy burst.' },
     stats: { moveSpeed: 7.3, jumpVelocity: 12.6, inkRegenDelay: 0.84, inkCostMultiplier: 0.96 },
   }),
 
@@ -1192,15 +1191,15 @@ export const CHARACTERS: Record<CharacterId, CharacterDef> = {
     id: 'radiant',
     name: 'Sinag',
     subtitle: 'Radiant',
-    role: 'High-Contrast Burst',
-    passiveName: 'Sunburst',
-    passiveDesc: 'Planned: First stroke cast from full ink bursts brighter and harder.',
+    role: 'Precision Light Beams',
+    passiveName: 'Bright Focus',
+    passiveDesc: 'Consecutive accurate hits gradually improve projectile strength (up to +24%).',
     skills: [
-      plannedSkill('prism_beam', 'skill1', 'Prism Beam', 'Beam', 'diamond', 20, 7.0, 'Crisp narrow ray striking instantaneously along aim line.', 'Long recovery pause if dodged.'),
-      plannedSkill('flash_flare', 'skill2', 'Flash Flare', 'Flare', 'circle', 16, 8.5, 'Stark monochrome flash briefly inverting target screen edge.', 'Short close-to-mid effective range.'),
-      plannedSkill('dawn_ward', 'skill3', 'Dawn Ward', 'Ward', 'box', 18, 8.0, 'Thin light pane empowering friendly bolts that pass through.', 'Offers no physical shield against hits.'),
+      plannedSkill('prism_beam', 'skill1', 'Light Lance', 'Lance', 'diamond', 18, 6.5, 'Fires a concentrated narrow beam-like projectile that pierces a weak shot.', 'Narrow hitbox rewards accurate aim.'),
+      plannedSkill('flash_flare', 'skill2', 'Flash Burst', 'Flash', 'circle', 16, 8.0, 'Creates a brief high-contrast monochrome flash around the impact point that clears weak shots.', 'Moderate burst damage.'),
+      plannedSkill('dawn_ward', 'skill3', 'Prism Split', 'Prism', 'box', 18, 7.5, 'Fires a radiant beam that splits mid-flight into three weaker angled beams.', 'Split beams lose clash strength individually.'),
     ],
-    ultimate: { id: 'noon_zenith', name: 'Noon Zenith', inkCost: 36, cooldown: 15.5, desc: 'Overhead solar pillar slamming down after a bright marker.', tradeoff: 'Telegraphed circle before strike.' },
+    ultimate: { id: 'noon_zenith', name: 'Solar Break', inkCost: 36, cooldown: 15.5, desc: 'Releases a large radiant blast with a wide impact zone after a brief mark.', tradeoff: 'Telegraphed zone gives alert foes a dash window.' },
     stats: { moveSpeed: 7.2, projectileSpeedMultiplier: 1.12, highPowerBonusMultiplier: 1.1, clashPowerMultiplier: 1.04 },
   }),
 
@@ -1208,15 +1207,15 @@ export const CHARACTERS: Record<CharacterId, CharacterDef> = {
     id: 'astralist',
     name: 'Bituin',
     subtitle: 'Astralist',
-    role: 'Constellation Setup',
-    passiveName: 'Star Chart',
-    passiveDesc: 'Planned: Projectile clashes leave behind lingering star nodes.',
+    role: 'Orbital & Constellation',
+    passiveName: 'Orbit',
+    passiveDesc: 'A small star construct periodically circles Bituin and intercepts a weak projectile.',
     skills: [
-      plannedSkill('meteor_arc', 'skill1', 'Meteor Arc', 'Meteor', 'caret', 18, 6.5, 'High-arcing comet dropping over low cover.', 'Slower arrival time than straight shots.'),
-      plannedSkill('orbiting_mote', 'skill2', 'Orbiting Mote', 'Mote', 'circle', 16, 7.5, 'Single circling star absorbing one light incoming hit.', 'Weak against multi-hit volleys.'),
-      plannedSkill('constellation_link', 'skill3', 'Constellation Link', 'Link', 'triangle', 20, 8.5, 'Snaps sharp lines between nearby star nodes.', 'Requires setup nodes for full value.'),
+      plannedSkill('meteor_arc', 'skill1', 'Starfall', 'Starfall', 'caret', 18, 6.8, 'Marks three spots around the opponent and calls down small star projectiles sequentially.', 'Small telegraph before impact.'),
+      plannedSkill('orbiting_mote', 'skill2', 'Orbiting Stars', 'Stars', 'circle', 17, 7.5, 'Creates three rotating star projectiles that guard Bituin and launch toward the enemy.', 'Vulnerable to piercing beams.'),
+      plannedSkill('constellation_link', 'skill3', 'Gravity Star', 'GravStar', 'triangle', 19, 8.5, 'Creates a small star field that pulls nearby enemy projectiles inward and bends their path.', 'Compact radius; short duration.'),
     ],
-    ultimate: { id: 'celestial_alignment', name: 'Celestial Alignment', inkCost: 34, cooldown: 15.5, desc: 'Converges all active star nodes simultaneously toward the foe.', tradeoff: 'Weak if no nodes have been placed.' },
+    ultimate: { id: 'celestial_alignment', name: 'Celestial Formation', inkCost: 34, cooldown: 15.5, desc: 'Creates a large linked constellation of six star projectiles that fire in sequence.', tradeoff: 'Steady cadence allows rhythmic dodging.' },
     stats: { moveSpeed: 7.0, inkCostMultiplier: 0.93, clashRadiusMultiplier: 1.08, projectileSpeedMultiplier: 1.03 },
   }),
 
@@ -1224,15 +1223,15 @@ export const CHARACTERS: Record<CharacterId, CharacterDef> = {
     id: 'trickster',
     name: 'Kislap',
     subtitle: 'Trickster',
-    role: 'Ricochet & Mindgames',
-    passiveName: 'Quick Wit',
-    passiveDesc: 'Planned: Cancelling a drawing grants a brief movement spark.',
+    role: 'Mobility & Misdirection',
+    passiveName: 'Unpredictable',
+    passiveDesc: 'Successful dodges reduce active normal skill cooldowns by 1.2s.',
     skills: [
-      plannedSkill('bounce_bomb', 'skill1', 'Bounce Bomb', 'Bounce', 'circle', 16, 6.0, 'Playful ink orb ricocheting off obstacles and arena edges.', 'Lower damage on direct un-bounced hits.'),
-      plannedSkill('decoy_toss', 'skill2', 'Decoy Toss', 'Toss', 'zslash', 18, 7.0, 'Throws a fake arc that releases the real shot half a beat late.', 'Higher windup ink commitment.'),
-      plannedSkill('snap_trap', 'skill3', 'Snap Trap', 'Trap', 'vshape', 16, 8.5, 'Small hidden ink snare popping enemies who step across.', 'Only one active trap at a time.'),
+      plannedSkill('bounce_bomb', 'skill1', 'Blink Trail', 'Blink', 'circle', 16, 6.5, 'Dashes rapidly while leaving a temporary misleading ink afterimage trail.', 'Low direct offensive impact.'),
+      plannedSkill('decoy_toss', 'skill2', 'Zigzag Shot', 'Zigzag', 'zslash', 17, 6.8, 'Fires a snappy projectile that sharply changes direction several times mid-flight.', 'Lower clash strength per turn.'),
+      plannedSkill('snap_trap', 'skill3', 'Swap Mark', 'Swap', 'vshape', 16, 7.5, 'Places a beacon marker; cast again while active to instantly switch positions with it.', 'Requires setup before defensive swap.'),
     ],
-    ultimate: { id: 'wildcard', name: 'Wildcard', inkCost: 30, cooldown: 13.5, desc: 'Unpredictable triple ricochet volley bouncing across cover.', tradeoff: 'Erratic angles can miss wide-open foes.' },
+    ultimate: { id: 'wildcard', name: 'Chaos Circuit', inkCost: 32, cooldown: 14.0, desc: 'Creates moving circuit markers and rapidly switches Kislap between them while firing sparks.', tradeoff: 'Fast blinking demands spatial awareness.' },
     stats: { moveSpeed: 8.0, dashCooldown: 2.25, dashSpeed: 21.0, damageTakenMultiplier: 1.04, projectileSpeedMultiplier: 1.06 },
   }),
 

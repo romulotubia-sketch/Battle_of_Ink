@@ -1,6 +1,15 @@
 import { Vec3 } from './types';
 
-export type ObstacleKind = 'rock' | 'crate' | 'wall' | 'pillar' | 'stone_cluster';
+export type ObstacleKind =
+  | 'rock'
+  | 'crate'
+  | 'wall'
+  | 'pillar'
+  | 'stone_cluster'
+  | 'bamboo'
+  | 'machinery'
+  | 'monolith'
+  | 'barricade';
 export type ObstacleCategory = 'short' | 'medium' | 'tall';
 
 export interface ArenaObstacle {
@@ -288,6 +297,22 @@ export const ARENA_OBSTACLES: ArenaObstacle[] = [
     canJumpOver: true,
   },
 ];
+
+/**
+ * Replaces the live ARENA_OBSTACLES array in-place so every collision,
+ * projectile, AI navigation, and renderer caller reads the active battleground.
+ */
+export function setActiveArenaObstacles(obstacles: ArenaObstacle[]): void {
+  ARENA_OBSTACLES.length = 0;
+  for (const obs of obstacles) {
+    ARENA_OBSTACLES.push({
+      ...obs,
+      ...(obs.destructible && obs.maxHp !== undefined
+        ? { hp: obs.maxHp, destroyed: false, hitFlashTimer: 0 }
+        : {}),
+    });
+  }
+}
 
 /**
  * Restores all destructible obstacles at match start/rematch.

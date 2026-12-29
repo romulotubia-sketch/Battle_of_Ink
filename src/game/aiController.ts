@@ -5,7 +5,7 @@ import {
   CHARACTERS,
   MAX_ULT_CHARGE,
 } from './characters';
-import { getSkillVariationDef, getUltimateVariationDef } from './progression';
+import { getEquippedSkillDefs, getSkillVariationDef, getUltimateVariationDef } from './progression';
 import { computeObstacleAvoidance, getAiObstacleJumpIntent, segmentHitObstacle } from './obstacles';
 import { recognizeCharacterSkill } from './patternRecognizer';
 import {
@@ -359,6 +359,8 @@ export class AdaptiveAI {
   ): PlayerInputState {
     const cfg = AI_CONFIGS[this.difficulty];
     const charDef = CHARACTERS[ai.characterId];
+    const aiEquippedSkills = getEquippedSkillDefs(ai.characterId, ai.skillVariations);
+    const playerEquippedSkills = getEquippedSkillDefs(player.characterId, player.skillVariations);
     this.visibleReactionCooldown = Math.max(0, this.visibleReactionCooldown - dt);
 
     // Advance any active progressive AI drawing telegraph
@@ -554,7 +556,7 @@ export class AdaptiveAI {
 
       // Pattern recognition only activates once enough of the stroke shape is visibly sketched
       if (pts.length >= 18) {
-        visibleMatchedSkill = recognizeCharacterSkill(pts, CHARACTERS[player.characterId].skills);
+        visibleMatchedSkill = recognizeCharacterSkill(pts, playerEquippedSkills);
       }
 
       // Subtle preemptive strafing while opponent is clearly sketching a large/skill spell
@@ -579,7 +581,7 @@ export class AdaptiveAI {
         this.visibleReactionCooldown = this.difficulty === 'hard' ? 1.15 : 1.75;
         const inkMult = ai.passiveVariation === 'efficient_casting' ? 0.85 : 1.0;
         // Prefer a defensive barrier / decoy / deflection against a visible incoming heavy or skill cast
-        const reactivePool = charDef.skills.filter((sk) => {
+        const reactivePool = aiEquippedSkills.filter((sk) => {
           const eqId = ai.skillVariations[sk.slot];
           if (ai.skillCooldowns[sk.slot] > 0) return false;
           const eqDef = getSkillVariationDef(ai.characterId, sk.slot, eqId);
@@ -594,26 +596,61 @@ export class AdaptiveAI {
             eqId === 'ground_anchor' ||
             eqId === 'iron_brace' ||
             eqId === 'mirage_curtain' ||
+            eqId === 'prism_veil' ||
             eqId === 'swap_veil' ||
+            eqId === 'mirror_dash' ||
             eqId === 'stasis_seal' ||
+            eqId === 'time_bubble' ||
             eqId === 'tripwire_shot' ||
+            eqId === 'snare_mine_wire' ||
             eqId === 'gale_push' ||
+            eqId === 'shear_gust' ||
             eqId === 'cyclone_ring' ||
+            eqId === 'eye_vortex' ||
             eqId === 'shield_bash' ||
+            eqId === 'iron_parry' ||
             eqId === 'war_cry' ||
+            eqId === 'ram_vanguard' ||
             eqId === 'rally_stand' ||
+            eqId === 'thorn_guard' ||
             eqId === 'sonic_pulse' ||
+            eqId === 'bass_wave' ||
             eqId === 'harmonic_mute' ||
+            eqId === 'dissonant_ring' ||
             eqId === 'flank_order' ||
+            eqId === 'cross_wire' ||
             eqId === 'banner_mark' ||
+            eqId === 'taunt_totem' ||
             eqId === 'phase_step' ||
+            eqId === 'aegis_spirit' ||
             eqId === 'ancestral_ward' ||
+            eqId === 'spirit_surge' ||
             eqId === 'riptide_pull' ||
+            eqId === 'whirlpool_pull' ||
             eqId === 'splash_trail' ||
+            eqId === 'tidal_barrier' ||
             eqId === 'spring_mine' ||
+            eqId === 'cluster_mine' ||
             eqId === 'auto_shield' ||
+            eqId === 'overclock_node' ||
             eqId === 'acid_vial' ||
-            eqId === 'adhesive_gel'
+            eqId === 'acid_stream' ||
+            eqId === 'adhesive_gel' ||
+            eqId === 'cluster_vial' ||
+            eqId === 'dawn_ward' ||
+            eqId === 'sun_pane' ||
+            eqId === 'flash_flare' ||
+            eqId === 'nova_flash' ||
+            eqId === 'orbiting_mote' ||
+            eqId === 'orbit_guard' ||
+            eqId === 'constellation_link' ||
+            eqId === 'bounce_bomb' ||
+            eqId === 'snap_trap' ||
+            eqId === 'twin_snap' ||
+            eqId === 'blink_toss' ||
+            eqId === 'lullaby_mist' ||
+            eqId === 'sleep_wave' ||
+            eqId === 'dream_snare'
           );
         });
         if (reactivePool.length > 0 && Math.random() < 0.6) {
@@ -689,7 +726,7 @@ export class AdaptiveAI {
 
       // 2. Defensive / reactive skill against incoming heavy projectile
       if (urgentThreat && soonestTime > 0.14) {
-        const defensiveSkill = this.pickReactiveSkill(ai, charDef.skills, urgentThreat, inkMult);
+        const defensiveSkill = this.pickReactiveSkill(ai, aiEquippedSkills, urgentThreat, inkMult);
         if (defensiveSkill && Math.random() < cfg.specialChance + 0.22) {
           const eqDef = getSkillVariationDef(
             ai.characterId,
@@ -732,7 +769,7 @@ export class AdaptiveAI {
       // 3. Offensive skill or ordinary freehand spell
       const canShoot = (!losBlocked && !ownWallBlocking) || Math.random() < 0.12;
       if (canShoot && ai.ink >= cfg.inkReserveThreshold && Math.random() < cfg.aggression) {
-        const availableSkills = charDef.skills.filter((sk) => {
+        const availableSkills = aiEquippedSkills.filter((sk) => {
           const eqId = ai.skillVariations[sk.slot];
           if (eqId === 'static_pulse' && distToPlayer > 7.5) return false;
           const eqDef = getSkillVariationDef(ai.characterId, sk.slot, eqId);
@@ -795,33 +832,37 @@ export class AdaptiveAI {
       const req = Math.round(eqDef.minInk * inkMult);
       if (ai.ink < req) continue;
 
-      if (eqId === 'aegis_wall' && threat.remainingPower >= 16) return sk;
+      if ((eqId === 'aegis_wall' || eqId === 'sun_pane' || eqId === 'dawn_ward') && threat.remainingPower >= 14) return sk;
       if (eqId === 'reflective_wall' && threat.remainingPower >= 10 && threat.remainingPower <= 30) return sk;
       if ((eqId === 'ground_anchor' || eqId === 'iron_brace') && threat.remainingPower >= 24 && ai.hp < 150) return sk;
-      if ((eqId === 'shadow_dash' || eqId === 'blink_step') && threat.remainingPower >= 16) return sk;
+      if ((eqId === 'shadow_dash' || eqId === 'blink_step' || eqId === 'mirror_dash') && threat.remainingPower >= 16) return sk;
       if ((eqId === 'afterimage' || eqId === 'mirror_mirage') && ai.hp < 155) return sk;
       if ((eqId === 'gravity_well' || eqId === 'repulse_field') && threat.remainingPower >= 20) return sk;
-      if (eqId === 'stasis_seal' && threat.remainingPower >= 14) return sk;
-      if (eqId === 'swap_veil' && threat.remainingPower >= 16 && ai.hp < 165) return sk;
-      if (eqId === 'mirage_curtain' && threat.remainingPower >= 14) return sk;
-      if (eqId === 'haste_pulse' && threat.remainingPower >= 16) return sk;
-      if (eqId === 'gale_push' && threat.remainingPower >= 10) return sk;
-      if (eqId === 'cyclone_ring' && threat.remainingPower >= 14) return sk;
-      if (eqId === 'shield_bash' && threat.remainingPower >= 12) return sk;
-      if (eqId === 'rally_stand' && threat.remainingPower >= 16) return sk;
-      if (eqId === 'war_cry' && threat.remainingPower >= 12 && threat.remainingPower <= 26) return sk;
-      if (eqId === 'sonic_pulse' && threat.remainingPower >= 10) return sk;
-      if (eqId === 'harmonic_mute' && threat.remainingPower >= 14) return sk;
-      if (eqId === 'flank_order' && threat.remainingPower >= 14 && ai.hp < 165) return sk;
-      if (eqId === 'banner_mark' && threat.remainingPower >= 14 && ai.hp < 175) return sk;
-      if (eqId === 'phase_step' && threat.remainingPower >= 10) return sk;
-      if (eqId === 'ancestral_ward' && threat.remainingPower >= 16) return sk;
-      if (eqId === 'riptide_pull' && threat.remainingPower >= 10) return sk;
-      if (eqId === 'splash_trail' && threat.remainingPower >= 12) return sk;
-      if (eqId === 'spring_mine' && threat.remainingPower >= 16) return sk;
-      if (eqId === 'auto_shield' && threat.remainingPower >= 12) return sk;
-      if (eqId === 'acid_vial' && threat.remainingPower >= 18) return sk;
-      if (eqId === 'adhesive_gel' && threat.remainingPower >= 18) return sk;
+      if ((eqId === 'stasis_seal' || eqId === 'time_bubble') && threat.remainingPower >= 14) return sk;
+      if ((eqId === 'swap_veil' || eqId === 'blink_toss') && threat.remainingPower >= 16 && ai.hp < 165) return sk;
+      if ((eqId === 'mirage_curtain' || eqId === 'prism_veil') && threat.remainingPower >= 14) return sk;
+      if ((eqId === 'haste_pulse' || eqId === 'chrono_skip') && threat.remainingPower >= 16) return sk;
+      if ((eqId === 'gale_push' || eqId === 'shear_gust') && threat.remainingPower >= 10) return sk;
+      if ((eqId === 'cyclone_ring' || eqId === 'eye_vortex') && threat.remainingPower >= 14) return sk;
+      if ((eqId === 'shield_bash' || eqId === 'iron_parry') && threat.remainingPower >= 12) return sk;
+      if ((eqId === 'rally_stand' || eqId === 'thorn_guard') && threat.remainingPower >= 16) return sk;
+      if ((eqId === 'war_cry' || eqId === 'ram_vanguard') && threat.remainingPower >= 12 && threat.remainingPower <= 26) return sk;
+      if ((eqId === 'sonic_pulse' || eqId === 'bass_wave') && threat.remainingPower >= 10) return sk;
+      if ((eqId === 'harmonic_mute' || eqId === 'dissonant_ring') && threat.remainingPower >= 14) return sk;
+      if ((eqId === 'flank_order' || eqId === 'cross_wire') && threat.remainingPower >= 14 && ai.hp < 165) return sk;
+      if ((eqId === 'banner_mark' || eqId === 'taunt_totem') && threat.remainingPower >= 14 && ai.hp < 175) return sk;
+      if ((eqId === 'phase_step' || eqId === 'aegis_spirit') && threat.remainingPower >= 10) return sk;
+      if ((eqId === 'ancestral_ward' || eqId === 'spirit_surge') && threat.remainingPower >= 16) return sk;
+      if ((eqId === 'riptide_pull' || eqId === 'whirlpool_pull') && threat.remainingPower >= 10) return sk;
+      if ((eqId === 'splash_trail' || eqId === 'tidal_barrier') && threat.remainingPower >= 12) return sk;
+      if ((eqId === 'spring_mine' || eqId === 'cluster_mine') && threat.remainingPower >= 16) return sk;
+      if ((eqId === 'auto_shield' || eqId === 'overclock_node') && threat.remainingPower >= 12) return sk;
+      if ((eqId === 'acid_vial' || eqId === 'acid_stream') && threat.remainingPower >= 18) return sk;
+      if ((eqId === 'adhesive_gel' || eqId === 'cluster_vial') && threat.remainingPower >= 18) return sk;
+      if ((eqId === 'orbiting_mote' || eqId === 'orbit_guard' || eqId === 'constellation_link') && threat.remainingPower >= 10) return sk;
+      if ((eqId === 'flash_flare' || eqId === 'nova_flash') && threat.remainingPower >= 14) return sk;
+      if ((eqId === 'bounce_bomb' || eqId === 'lullaby_mist' || eqId === 'sleep_wave') && threat.remainingPower >= 12) return sk;
+      if ((eqId === 'snap_trap' || eqId === 'twin_snap') && threat.remainingPower >= 16) return sk;
     }
     return null;
   }

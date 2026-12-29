@@ -15,24 +15,29 @@ import {
   MAX_INK,
   MAX_ULT_CHARGE,
 } from './characters';
+import { ArenaId, cloneArenaObstacles, getArenaDef } from './arenas';
 import {
   ARENA_OBSTACLES,
   getGroundHeightAt,
   resetObstacles,
   resolveFighterObstacleCollisions,
   segmentHitObstacle,
+  setActiveArenaObstacles,
 } from './obstacles';
 import { recognizeCharacterSkill } from './patternRecognizer';
 import {
   CharacterLoadout,
   MatchProgressMetrics,
   getDefaultLoadout,
+  getEquippedSkillDefs,
   getSkillVariationDef,
   getUltimateVariationDef,
 } from './progression';
 import {
   AlchemyZoneEntity,
   ArenaBarrier,
+  BlinkTrailEntity,
+  ChaosMarkerEntity,
   CharacterId,
   ConstructEntity,
   ControlZoneEntity,
@@ -42,8 +47,11 @@ import {
   DrawLaunchPayload,
   EchoReplayEntity,
   ElementalStormEntity,
+  FalseGroundEntity,
+  FalseIndicatorEntity,
   FighterState,
   FighterTeam,
+  FlashBurstEntity,
   FloatingText,
   FrostFieldEntity,
   GamePhase,
@@ -57,12 +65,17 @@ import {
   MechanismEntity,
   MirageCurtainEntity,
   NormalizedStroke,
+  OrbitStarEntity,
   PlayerInputState,
   Projectile,
   RewindTelegraphEntity,
   ScheduledStrike,
   ScheduledWave,
+  SolarBreakEntity,
+  StarfallMarkEntity,
+  SwapMarkEntity,
   SkillDef,
+  SkillSlotId,
   SoundWaveEntity,
   SpecialPatternId,
   SpiritEntity,
@@ -204,6 +217,15 @@ function createFighter(
     flowStateCharge: 0,
     lastAlchemySkill: '',
     reactiveReady: false,
+    reverieTimer: 0,
+    dreamVeilTimer: 0,
+    dreamscapeTimer: 0,
+    radiantFocusStacks: 0,
+    radiantFocusDecayTimer: 0,
+    orbitStarCooldown: 0,
+    chaosCircuitTimer: 0,
+    chaosCircuitStepTimer: 0,
+    chaosCircuitHopsLeft: 0,
   };
 }
 
@@ -236,6 +258,22 @@ function emptyProgressMetrics(): MatchProgressMetrics {
     anchorHits: 0,
     gravityBends: 0,
     chainHits: 0,
+    ultimatesUsed: 0,
+    constructHits: 0,
+    trapHits: 0,
+    spiritBlocks: 0,
+    spiritLinks: 0,
+    windDisrupts: 0,
+    soundDisrupts: 0,
+    markHits: 0,
+    stasisCatches: 0,
+    alchemyReactions: 0,
+    waveHits: 0,
+    counterBlocks: 0,
+    bouncesHit: 0,
+    highInkHits: 0,
+    aerialHits: 0,
+    longRangeHits: 0,
   };
 }
 
@@ -362,6 +400,15 @@ export class GameEngine {
   public waves: WaveEntity[] = [];
   public mechanisms: MechanismEntity[] = [];
   public alchemyZones: AlchemyZoneEntity[] = [];
+  public falseGrounds: FalseGroundEntity[] = [];
+  public falseIndicators: FalseIndicatorEntity[] = [];
+  public flashBursts: FlashBurstEntity[] = [];
+  public solarBreaks: SolarBreakEntity[] = [];
+  public orbitStars: OrbitStarEntity[] = [];
+  public starfallMarks: StarfallMarkEntity[] = [];
+  public blinkTrails: BlinkTrailEntity[] = [];
+  public swapMarks: SwapMarkEntity[] = [];
+  public chaosMarkers: ChaosMarkerEntity[] = [];
   private scheduledStrikes: ScheduledStrike[] = [];
 
   public particles: InkParticle[] = [];
@@ -372,6 +419,17 @@ export class GameEngine {
   public fadingDrawingPreviews: InAirDrawingPreview[] = [];
   public stats: MatchStats = emptyStats();
   public progressMetrics: MatchProgressMetrics = emptyProgressMetrics();
+  public currentArenaId: ArenaId = 'courtyard';
+  public arenaHazardTimer = 0;
+  public activeArenaHazard: {
+    telegraphLeft: number;
+    telegraphMax: number;
+    burstTimer: number;
+    detonated: boolean;
+    spots: Array<{ x: number; z: number }>;
+    radius: number;
+    damage: number;
+  } | null = null;
   public matchTime = 0;
   public lastEvent = '';
 
@@ -452,15 +510,29 @@ export class GameEngine {
     }
   }
 
+  public setArena(arenaId: ArenaId): void {
+    this.currentArenaId = arenaId;
+    setActiveArenaObstacles(cloneArenaObstacles(arenaId));
+    this.arenaHazardTimer = 0;
+    this.activeArenaHazard = null;
+  }
+
   public startMatch(
     playerChar?: CharacterId,
     opponentChar?: CharacterId,
     diff?: Difficulty,
     playerLoadout?: CharacterLoadout,
-    opponentLoadout?: CharacterLoadout
+    opponentLoadout?: CharacterLoadout,
+    arenaId?: ArenaId
   ): void {
     // Prevent duplicate countdown/match starts from rapid clicks or repeated inputs
     if (this.phase === 'COUNTDOWN') return;
+
+    if (arenaId) {
+      this.setArena(arenaId);
+    } else {
+      setActiveArenaObstacles(cloneArenaObstacles(this.currentArenaId));
+    }
 
     if (playerChar) this.playerCharacter = playerChar;
     if (opponentChar) this.opponentCharacter = opponentChar;
@@ -474,6 +546,8 @@ export class GameEngine {
     this.player = createFighter('player', this.playerCharacter, this.playerLoadout);
     this.opponent = createFighter('opponent', this.opponentCharacter, this.opponentLoadout);
     resetObstacles();
+    this.arenaHazardTimer = 0;
+    this.activeArenaHazard = null;
     this.projectiles = [];
     this.barriers = [];
     this.decoys = [];
@@ -497,6 +571,15 @@ export class GameEngine {
     this.waves = [];
     this.mechanisms = [];
     this.alchemyZones = [];
+    this.falseGrounds = [];
+    this.falseIndicators = [];
+    this.flashBursts = [];
+    this.solarBreaks = [];
+    this.orbitStars = [];
+    this.starfallMarks = [];
+    this.blinkTrails = [];
+    this.swapMarks = [];
+    this.chaosMarkers = [];
     this.scheduledStrikes = [];
     this.bentProjectileIds.clear();
     this.evadedProjectileIds.clear();
@@ -584,6 +667,15 @@ export class GameEngine {
     this.waves = [];
     this.mechanisms = [];
     this.alchemyZones = [];
+    this.falseGrounds = [];
+    this.falseIndicators = [];
+    this.flashBursts = [];
+    this.solarBreaks = [];
+    this.orbitStars = [];
+    this.starfallMarks = [];
+    this.blinkTrails = [];
+    this.swapMarks = [];
+    this.chaosMarkers = [];
     this.scheduledStrikes = [];
     this.particles = [];
     this.splats = [];
@@ -594,6 +686,8 @@ export class GameEngine {
     this.player = createFighter('player', this.playerCharacter, this.playerLoadout);
     this.opponent = createFighter('opponent', this.opponentCharacter, this.opponentLoadout);
     resetObstacles();
+    this.arenaHazardTimer = 0;
+    this.activeArenaHazard = null;
     this.playerDamageFlashTimer = 0;
     this.defeatAnimTimer = 0;
     this.showResultOverlay = true;
@@ -646,36 +740,49 @@ export class GameEngine {
   }
 
   public getFighterSkillInkCost(f: FighterState, baseInk: number): number {
-    const mult =
-      f.characterId === 'arcanist' && f.passiveVariation === 'efficient_casting' ? 0.85 : 1.0;
+    let mult = 1.0;
+    if (f.characterId === 'arcanist' && f.passiveVariation === 'efficient_casting') mult = 0.85;
+    else if (f.characterId === 'tactician' && f.passiveVariation === 'supply_discipline') mult = 0.86;
+    else if (f.characterId === 'dreamweaver' && f.passiveVariation === 'rem_focus') mult = 0.88;
     return Math.max(8, Math.round(baseInk * mult));
   }
 
   public getFighterUltInkCost(f: FighterState): number {
     const ult = getUltimateVariationDef(f.characterId, f.ultimateVariation);
-    const mult =
-      f.characterId === 'arcanist' && f.passiveVariation === 'efficient_casting' ? 0.85 : 1.0;
+    let mult = 1.0;
+    if (f.characterId === 'arcanist' && f.passiveVariation === 'efficient_casting') mult = 0.85;
+    else if (f.characterId === 'tactician' && f.passiveVariation === 'supply_discipline') mult = 0.86;
+    else if (f.characterId === 'dreamweaver' && f.passiveVariation === 'rem_focus') mult = 0.88;
     return Math.max(12, Math.round(ult.inkCost * mult));
   }
 
   public getFighterInkRegenDelay(f: FighterState): number {
     if (f.characterId === 'assassin' && f.passiveVariation === 'momentum_flow') return 0.78;
+    if (f.characterId === 'chronomancer' && f.passiveVariation === 'second_hand') return 0.64;
+    if (f.characterId === 'dreamweaver' && f.passiveVariation === 'rem_focus') return 0.7;
     return CHARACTERS[f.characterId].inkRegenDelay || BASE_INK_REGEN_DELAY;
   }
 
   public getFighterEffectBonus(f: FighterState): number {
     if (f.characterId === 'elementalist' && f.passiveVariation === 'elemental_mastery') return 1.15;
+    if (f.characterId === 'alchemist' && f.passiveVariation === 'volatile_catalyst') return 1.18;
     return 1.0;
   }
 
   public getFighterCooldownMult(f: FighterState): number {
     if (f.characterId === 'elementalist' && f.passiveVariation === 'quick_channel') return 0.88;
+    if (f.characterId === 'resonator' && f.passiveVariation === 'overtone') return 0.86;
+    if (f.characterId === 'artificer' && f.passiveVariation === 'overclocked_gears') return 0.85;
+    if (f.characterId === 'astralist' && f.passiveVariation === 'celestial_drift') return 0.9;
     return 1.0;
   }
 
   public getFighterSpeedMult(f: FighterState): number {
-    const base = CHARACTERS[f.characterId].projectileSpeedMultiplier;
-    if (f.characterId === 'arcanist' && f.passiveVariation === 'spell_weaver') return base * 1.12;
+    let base = CHARACTERS[f.characterId].projectileSpeedMultiplier;
+    if (f.characterId === 'arcanist' && f.passiveVariation === 'spell_weaver') base *= 1.12;
+    if (f.characterId === 'sharpshooter' && f.passiveVariation === 'eagle_draw') base *= 1.14;
+    if (f.characterId === 'dreamweaver' && f.passiveVariation === 'lucid_drift' && !f.isGrounded) base *= 1.15;
+    if (f.characterId === 'trickster' && f.passiveVariation === 'loaded_dice') base *= 1.08;
     return base;
   }
 
@@ -708,10 +815,11 @@ export class GameEngine {
       return;
     }
     const existing = team === 'player' ? this.playerDrawingPreview : this.opponentDrawingPreview;
+    const equippedSkillDefs = getEquippedSkillDefs(fighter.characterId, fighter.skillVariations);
     const isSkillMatch =
       CHARACTERS[fighter.characterId].abilityStatus === 'implemented' &&
       rawPoints.length >= 7 &&
-      recognizeCharacterSkill(rawPoints, CHARACTERS[fighter.characterId].skills) !== null;
+      recognizeCharacterSkill(rawPoints, equippedSkillDefs) !== null;
 
     const worldPoints = buildPreviewWorldPoints(rawPoints, canvasWidth, canvasHeight);
     const preview: InAirDrawingPreview = {
@@ -801,8 +909,9 @@ export class GameEngine {
     if (caster.ink < 4) return;
 
     const isImplemented = def.abilityStatus === 'implemented';
+    const equippedSkillDefs = getEquippedSkillDefs(caster.characterId, caster.skillVariations);
     const matchedPattern: SkillDef | null = isImplemented
-      ? recognizeCharacterSkill(payload.rawPoints, def.skills)
+      ? recognizeCharacterSkill(payload.rawPoints, equippedSkillDefs)
       : null;
     let equippedVar = null as ReturnType<typeof getSkillVariationDef> | null;
     let finalCost = drawnCost;
@@ -842,6 +951,7 @@ export class GameEngine {
 
     if (finalCost > caster.ink + 0.01) return;
 
+    const preCastInk = caster.ink;
     caster.ink = Math.max(0, caster.ink - finalCost);
     caster.inkRegenTimer = this.getFighterInkRegenDelay(caster);
     caster.castAnimTimer = 0.28;
@@ -1093,6 +1203,435 @@ export class GameEngine {
       }
       if (id === 'adhesive_gel') {
         this.spawnAlchemyZone(caster, 'volatile', aimTarget);
+        if (team === 'player') this.progressMetrics.alchemyReactions = (this.progressMetrics.alchemyReactions ?? 0) + 1;
+        this.emitHud();
+        return;
+      }
+      // ===== ALT SKILLS FOR IMPLEMENTED 12 HEROES =====
+      if (id === 'snare_mine_wire') {
+        this.spawnTripwire(caster, { x: aimTarget.x - hDirZ * 2.2, y: 0, z: aimTarget.z + hDirX * 2.2 }, hDirX, hDirZ);
+        this.spawnTripwire(caster, { x: aimTarget.x + hDirZ * 2.2, y: 0, z: aimTarget.z - hDirX * 2.2 }, hDirX, hDirZ);
+        this.emitHud();
+        return;
+      }
+      if (id === 'mirror_dash') {
+        this.performShadowDash(caster, hDirX, hDirZ, true);
+        this.spawnDecoy(caster, hDirX, hDirZ, true);
+        if (team === 'player') this.progressMetrics.decoysUsed += 2;
+        this.emitHud();
+        return;
+      }
+      if (id === 'prism_veil') {
+        this.spawnMirageCurtain(caster, hDirX, hDirZ);
+        this.spawnWall(caster, hDirX, hDirZ, true);
+        this.emitHud();
+        return;
+      }
+      if (id === 'chrono_skip') {
+        this.triggerHastePulse(caster);
+        caster.skillCooldowns.skill2 = Math.max(0, caster.skillCooldowns.skill2 - 1.5);
+        caster.skillCooldowns.skill3 = Math.max(0, caster.skillCooldowns.skill3 - 1.5);
+        this.emitHud();
+        return;
+      }
+      if (id === 'time_bubble') {
+        this.spawnStasisSeal(caster, aimTarget, hDirX, hDirZ);
+        const lastSeal = this.stasisSeals[this.stasisSeals.length - 1];
+        if (lastSeal) lastSeal.radius *= 1.45;
+        this.emitHud();
+        return;
+      }
+      if (id === 'alpha_hound') {
+        this.spawnInkHound(caster, hDirX, hDirZ);
+        const hound = this.constructs[this.constructs.length - 1];
+        if (hound) {
+          hound.hp = Math.round(hound.hp * 1.45);
+          hound.maxHp = hound.hp;
+          hound.damage = Math.round(hound.damage * 1.3);
+          hound.radius *= 1.25;
+        }
+        this.emitHud();
+        return;
+      }
+      if (id === 'mortar_glyph') {
+        this.spawnTurretGlyph(caster, hDirX, hDirZ);
+        this.spawnAlchemyZone(caster, 'volatile', aimTarget);
+        this.emitHud();
+        return;
+      }
+      if (id === 'sentinel_swarm') {
+        this.spawnPackWisps(caster, hDirX, hDirZ);
+        this.spawnSpirit(caster, 'wisp', 1.5, 4.5);
+        this.emitHud();
+        return;
+      }
+      if (id === 'shear_gust') {
+        this.triggerGust(caster, hDirX, hDirZ);
+        this.spawnPulseNote(caster, hDirX, hDirZ);
+        if (team === 'player') this.progressMetrics.windDisrupts = (this.progressMetrics.windDisrupts ?? 0) + 1;
+        this.emitHud();
+        return;
+      }
+      if (id === 'eye_vortex') {
+        this.spawnWindZone(caster, 'cyclone', aimTarget, hDirX, hDirZ);
+        const wz = this.windZones[this.windZones.length - 1];
+        if (wz) wz.radius *= 1.3;
+        this.emitHud();
+        return;
+      }
+      if (id === 'iron_parry') {
+        this.triggerCounterforce(caster);
+        caster.retaliationStored = Math.min(32, caster.retaliationStored + 6);
+        this.emitHud();
+        return;
+      }
+      if (id === 'ram_vanguard') {
+        this.triggerChargeLine(caster, hDirX, hDirZ);
+        caster.chargeLineTimer *= 1.25;
+        this.emitHud();
+        return;
+      }
+      if (id === 'thorn_guard') {
+        this.triggerRetaliation(caster);
+        this.spawnResonanceRing(caster);
+        this.emitHud();
+        return;
+      }
+      if (id === 'bass_wave') {
+        this.spawnPulseNote(caster, hDirX, hDirZ);
+        const sw = this.soundWaves[this.soundWaves.length - 1];
+        if (sw) {
+          sw.maxRadius *= 1.25;
+          sw.damage *= 1.25;
+          sw.pushStrength *= 1.3;
+        }
+        this.emitHud();
+        return;
+      }
+      if (id === 'twin_chord') {
+        this.spawnEchoShot(caster, { x: aimTarget.x - hDirZ * 1.8, y: aimTarget.y, z: aimTarget.z + hDirX * 1.8 }, hDirX, hDirZ);
+        this.spawnEchoShot(caster, { x: aimTarget.x + hDirZ * 1.8, y: aimTarget.y, z: aimTarget.z - hDirX * 1.8 }, hDirX, hDirZ);
+        this.emitHud();
+        return;
+      }
+      if (id === 'dissonant_ring') {
+        this.spawnResonanceRing(caster);
+        if (Math.hypot(target.pos.x - caster.pos.x, target.pos.z - caster.pos.z) < 9.5) {
+          target.slowTimer = Math.max(target.slowTimer, 1.8);
+        }
+        this.emitHud();
+        return;
+      }
+      if (id === 'war_zone') {
+        this.spawnCommandZone(caster);
+        const cz = this.controlZones[this.controlZones.length - 1];
+        if (cz) cz.radius *= 1.3;
+        this.emitHud();
+        return;
+      }
+      if (id === 'cross_wire') {
+        this.spawnTripline(caster, { x: aimTarget.x - 2.2, y: 0, z: aimTarget.z }, hDirX, hDirZ);
+        this.spawnTripline(caster, { x: aimTarget.x + 2.2, y: 0, z: aimTarget.z }, -hDirZ, hDirX);
+        this.emitHud();
+        return;
+      }
+      if (id === 'taunt_totem') {
+        this.spawnDecoyMarker(caster, aimTarget, hDirX, hDirZ);
+        const mk = this.decoyMarkers[this.decoyMarkers.length - 1];
+        if (mk) {
+          mk.hp = 70;
+          mk.maxHp = 70;
+        }
+        this.emitHud();
+        return;
+      }
+      if (id === 'twin_wisps') {
+        this.spawnSpirit(caster, 'wisp', -0.9, 5.2);
+        this.spawnSpirit(caster, 'wisp', 0.9, 5.2);
+        this.audio.playFrost();
+        this.emitHud();
+        return;
+      }
+      if (id === 'aegis_spirit') {
+        this.spawnSpirit(caster, 'guardian', 0, 6.2);
+        const sp = this.spirits[this.spirits.length - 1];
+        if (sp) {
+          sp.hp = 58;
+          sp.maxHp = 58;
+        }
+        this.audio.playBarrier();
+        this.emitHud();
+        return;
+      }
+      if (id === 'spirit_surge') {
+        caster.spiritLinkTimer = 4.6;
+        this.spawnSpirit(caster, 'guardian', 0, 4.0);
+        this.spawnBurst({ x: caster.pos.x, y: caster.pos.y + 1.4, z: caster.pos.z }, 10, 'spark');
+        this.audio.playArcanistGravity();
+        this.emitHud();
+        return;
+      }
+      if (id === 'whirlpool_pull') {
+        this.spawnUndertow(caster, aimTarget);
+        this.spawnGravityWell(caster, aimTarget, hDirX, hDirZ, false);
+        this.emitHud();
+        return;
+      }
+      if (id === 'tidal_barrier') {
+        this.spawnSurgeWall(caster, hDirX, hDirZ);
+        const w = this.waves[this.waves.length - 1];
+        if (w) {
+          w.halfWidth *= 1.35;
+          w.hp = Math.round(w.hp * 1.4);
+          w.maxHp = w.hp;
+        }
+        this.emitHud();
+        return;
+      }
+      if (id === 'cluster_mine') {
+        this.spawnInkMine(caster, { x: aimTarget.x - hDirZ * 2.4, y: 0, z: aimTarget.z + hDirX * 2.4 }, hDirX, hDirZ);
+        this.spawnInkMine(caster, { x: aimTarget.x + hDirZ * 2.4, y: 0, z: aimTarget.z - hDirX * 2.4 }, hDirX, hDirZ);
+        this.emitHud();
+        return;
+      }
+      if (id === 'rapid_repeater') {
+        this.spawnRepeater(caster, hDirX, hDirZ);
+        const rep = this.mechanisms[this.mechanisms.length - 1];
+        if (rep) rep.attackTimer = 0.65;
+        this.emitHud();
+        return;
+      }
+      if (id === 'overclock_node') {
+        this.spawnBarrierNode(caster, hDirX, hDirZ);
+        this.spawnWall(caster, hDirX, hDirZ, true);
+        this.emitHud();
+        return;
+      }
+      if (id === 'acid_stream') {
+        this.spawnAlchemyZone(caster, 'corrosive', aimTarget);
+        const az = this.alchemyZones[this.alchemyZones.length - 1];
+        if (az) {
+          az.radius *= 1.32;
+          az.maxLife *= 1.25;
+        }
+        if (team === 'player') this.progressMetrics.alchemyReactions = (this.progressMetrics.alchemyReactions ?? 0) + 1;
+        this.emitHud();
+        return;
+      }
+      if (id === 'cluster_vial') {
+        this.spawnAlchemyZone(caster, 'volatile', { x: aimTarget.x - hDirZ * 2.0, y: 0, z: aimTarget.z + hDirX * 2.0 });
+        this.spawnAlchemyZone(caster, 'volatile', { x: aimTarget.x + hDirZ * 2.0, y: 0, z: aimTarget.z - hDirX * 2.0 });
+        if (team === 'player') this.progressMetrics.alchemyReactions = (this.progressMetrics.alchemyReactions ?? 0) + 1;
+        this.emitHud();
+        return;
+      }
+      // ===== DREAMWEAVER (HIRAYA) =====
+      if (id === 'lullaby_mist') {
+        // Dream Veil: visual distortion around Hiraya + disrupts enemy homing & brief slow aura
+        const emp = caster.reverieTimer > 0 && caster.passiveVariation === 'lucid_drift';
+        if (emp) caster.reverieTimer = 0;
+        caster.dreamVeilTimer = emp ? 5.0 : 3.6;
+        if (Math.hypot(target.pos.x - caster.pos.x, target.pos.z - caster.pos.z) <= (emp ? 7.5 : 5.8)) {
+          target.slowTimer = Math.max(target.slowTimer, emp ? 2.2 : 1.4);
+        }
+        this.spawnBurst(caster.pos, emp ? 14 : 10, 'vortex');
+        this.spawnFloatingText(
+          { x: caster.pos.x, y: caster.pos.y + 2.6, z: caster.pos.z },
+          emp ? 'REVERIE VEIL!' : 'DREAM VEIL',
+          emp,
+          0.95
+        );
+        this.audio.playFrost();
+        this.emitHud();
+        return;
+      }
+      if (id === 'sleep_wave') {
+        this.spawnFrostField(caster, aimTarget);
+        this.spawnPulseNote(caster, hDirX, hDirZ);
+        if (Math.hypot(target.pos.x - aimTarget.x, target.pos.z - aimTarget.z) < 5.5) {
+          target.slowTimer = Math.max(target.slowTimer, 2.4);
+        }
+        this.audio.playFrost();
+        this.emitHud();
+        return;
+      }
+      if (id === 'nightmare_flicker') {
+        // False Ground: convincing temporary floor illusion that does NOT block movement
+        const emp = caster.reverieTimer > 0 && caster.passiveVariation === 'lucid_drift';
+        if (emp) caster.reverieTimer = 0;
+        this.spawnFalseGround(caster, aimTarget, emp);
+        if (emp) {
+          this.spawnFalseGround(
+            caster,
+            { x: aimTarget.x - hDirZ * 3.4, y: 0, z: aimTarget.z + hDirX * 3.4 },
+            true
+          );
+        }
+        this.audio.playAssassinDecoy();
+        this.emitHud();
+        return;
+      }
+      // ===== RADIANT (SINAG) =====
+      if (id === 'flash_flare' || id === 'nova_flash') {
+        // Flash Burst: brief high-contrast monochrome flash around impact/target point
+        const big = id === 'nova_flash';
+        const burstPos: Vec3 = big ? { ...caster.pos } : { x: target.pos.x, y: 0.2, z: target.pos.z };
+        const radius = big ? 6.2 : 4.4;
+        this.flashBursts.push({
+          id: this.nextEntityId++,
+          owner: team,
+          pos: burstPos,
+          radius,
+          life: 0,
+          maxLife: big ? 0.55 : 0.42,
+        });
+        for (const p of this.projectiles) {
+          if (p.owner !== team && !p.isCataclysm && p.remainingPower <= (big ? 20 : 14)) {
+            if (Math.hypot(p.pos.x - burstPos.x, p.pos.z - burstPos.z) <= radius) {
+              p.remainingPower = 0;
+              this.spawnBurst(p.pos, 5, 'spark');
+              if (team === 'player') this.progressMetrics.blocks++;
+            }
+          }
+        }
+        if (Math.hypot(target.pos.x - burstPos.x, target.pos.z - burstPos.z) <= radius + FIGHTER_RADIUS) {
+          this.clearDrawingPreview(target.team, true);
+          this.applyDamage(target, big ? 12 : 9, false, big ? 'NOVA!' : 'FLASH!', {
+            dirX: hDirX,
+            dirZ: hDirZ,
+            point: target.pos,
+            heavy: big,
+            knockbackMult: big ? 1.4 : 0.8,
+          });
+        }
+        this.spawnBurst(burstPos, 14, 'spark');
+        this.audio.playThunder();
+        this.emitHud();
+        return;
+      }
+      if (id === 'sun_pane') {
+        this.spawnWall(caster, hDirX, hDirZ, true);
+        this.emitHud();
+        return;
+      }
+      // ===== ASTRALIST (BITUIN) =====
+      if (id === 'meteor_arc') {
+        // Starfall: mark 3 positions around the rival and drop small star projectiles sequentially
+        this.spawnStarfall(caster, target.pos);
+        this.audio.playCast(18, true);
+        this.emitHud();
+        return;
+      }
+      if (id === 'orbiting_mote' || id === 'orbit_guard') {
+        // Orbiting Stars: 3 rotating star projectiles that guard & launch toward the enemy
+        const isGuard = id === 'orbit_guard';
+        const count = isGuard ? 2 : 3;
+        for (let i = 0; i < count; i++) {
+          this.orbitStars.push({
+            id: this.nextEntityId++,
+            owner: team,
+            kind: isGuard ? 'passive' : 'active',
+            angle: (i * Math.PI * 2) / count,
+            orbitRadius: 2.0,
+            orbitHeight: 1.55,
+            launchTimer: isGuard ? -1 : 0.65 + i * 0.65,
+            life: 0,
+            maxLife: isGuard ? 6.5 : 5.0,
+            hp: isGuard ? 16 : 12,
+            hitFlashTimer: 0,
+          });
+        }
+        this.spawnBurst(caster.pos, 10, 'spark');
+        this.audio.playBarrier();
+        this.emitHud();
+        return;
+      }
+      if (id === 'constellation_link') {
+        // Gravity Star: compact field pulling nearby enemy projectiles inward
+        this.gravityWells = this.gravityWells.filter((g) => !(g.owner === team && g.isGravityStar));
+        const gx = Math.max(-ARENA_HALF_WIDTH + 2.5, Math.min(ARENA_HALF_WIDTH - 2.5, caster.pos.x + hDirX * Math.min(8.5, Math.hypot(target.pos.x - caster.pos.x, target.pos.z - caster.pos.z) * 0.45)));
+        const gz = Math.max(ARENA_Z_MIN + 2.5, Math.min(ARENA_Z_MAX - 2.5, caster.pos.z + hDirZ * Math.min(8.5, Math.hypot(target.pos.x - caster.pos.x, target.pos.z - caster.pos.z) * 0.45)));
+        this.gravityWells.push({
+          id: this.nextEntityId++,
+          owner: team,
+          pos: { x: gx, y: 1.35, z: gz },
+          radius: 6.2,
+          pullStrength: 58.0,
+          life: 0,
+          maxLife: 4.5,
+          spinAngle: 0,
+          isRepulse: false,
+          isGravityStar: true,
+        });
+        this.spawnBurst({ x: gx, y: 1.35, z: gz }, 12, 'vortex');
+        this.audio.playArcanistGravity();
+        this.emitHud();
+        return;
+      }
+      // ===== TRICKSTER (KISLAP) =====
+      if (id === 'bounce_bomb') {
+        // Blink Trail: rapid dash leaving a temporary misleading ink afterimage trail
+        this.performBlinkTrail(caster, hDirX, hDirZ, target.pos);
+        if (team === 'player') this.progressMetrics.decoysUsed++;
+        this.emitHud();
+        return;
+      }
+      if (id === 'blink_toss') {
+        this.performShadowDash(caster, -hDirZ, hDirX, true);
+        this.spawnDecoy(caster, hDirX, hDirZ, false);
+        if (team === 'player') this.progressMetrics.decoysUsed++;
+        this.emitHud();
+        return;
+      }
+      if (id === 'snap_trap') {
+        // Swap Mark: place a beacon marker; cast again while active to swap positions with it!
+        const existing = this.swapMarks.find((m) => m.owner === team && m.life < m.maxLife);
+        if (existing) {
+          const oldPos = { ...caster.pos };
+          this.spawnBurst(oldPos, 10, 'spark');
+          caster.pos = { x: existing.pos.x, y: 0, z: existing.pos.z };
+          resolveFighterObstacleCollisions(caster.pos, FIGHTER_RADIUS);
+          caster.vel = { x: 0, y: 0, z: 0 };
+          caster.rewindInvulnTimer = 0.25;
+          caster.dodgeTrailTimer = 0.4;
+          existing.life = existing.maxLife;
+          this.swapMarks = this.swapMarks.filter((m) => m.id !== existing.id);
+          this.spawnBurst(caster.pos, 12, 'spark');
+          this.spawnFloatingText(
+            { x: caster.pos.x, y: caster.pos.y + 2.6, z: caster.pos.z },
+            'SWAP!',
+            true,
+            1.0
+          );
+          if (team === 'player') this.progressMetrics.decoysUsed++;
+          this.audio.playDash();
+        } else {
+          this.swapMarks = this.swapMarks.filter((m) => m.owner !== team);
+          this.swapMarks.push({
+            id: this.nextEntityId++,
+            owner: team,
+            pos: { x: caster.pos.x, y: 0.08, z: caster.pos.z },
+            life: 0,
+            maxLife: 7.0,
+            spinAngle: 0,
+          });
+          // Allow instant recast for the swap while marker is active!
+          caster.skillCooldowns[equippedVar.slot] = 0.45;
+          this.spawnBurst(caster.pos, 8, 'spark');
+          this.spawnFloatingText(
+            { x: caster.pos.x, y: caster.pos.y + 2.5, z: caster.pos.z },
+            'MARK SET',
+            true,
+            0.9
+          );
+          this.audio.playButtonSelect();
+        }
+        this.emitHud();
+        return;
+      }
+      if (id === 'twin_snap') {
+        this.spawnInkMine(caster, { x: aimTarget.x - hDirZ * 2.3, y: 0, z: aimTarget.z + hDirX * 2.3 }, hDirX, hDirZ);
+        this.spawnInkMine(caster, { x: aimTarget.x + hDirZ * 2.3, y: 0, z: aimTarget.z - hDirX * 2.3 }, hDirX, hDirZ);
         this.emitHud();
         return;
       }
@@ -1101,10 +1640,18 @@ export class GameEngine {
     // Projectile Skill or Ordinary Freehand Stroke
     let power = finalCost;
     if (finalCost >= 25) power *= def.highPowerBonusMultiplier;
+    // Sinag Bright Focus passive: consecutive accurate hits boost projectile strength up to +24%
+    if (caster.characterId === 'radiant' && caster.passiveVariation === 'sunburst' && caster.radiantFocusStacks > 0) {
+      power *= 1 + caster.radiantFocusStacks * 0.06;
+    }
 
     let speed = BASE_PROJECTILE_SPEED * this.getFighterSpeedMult(caster);
     let damageMult = 1.0;
     let clashMult = def.clashPowerMultiplier;
+    if (caster.characterId === 'radiant' && caster.passiveVariation === 'prism_edge' && finalCost >= 25) {
+      clashMult *= 1.12;
+      speed *= 1.12;
+    }
     const isOrdinary = equippedVar === null;
     let piercesLeft = 0;
     let isExplosive = false;
@@ -1131,6 +1678,14 @@ export class GameEngine {
     let isBubbling = false;
     let bubbleTimer = 0;
     let bubbleCount = 0;
+    let wanderingTurnLeft = 0;
+    let wanderingTurnTimer = 0;
+    let zigzagTurnsLeft = 0;
+    let zigzagTimer = 0;
+    let zigzagDir = 0;
+    let isLightLance = false;
+    let isPrismBeam = false;
+    let isStarShot = false;
 
     if (equippedVar) {
       const fxBonus = this.getFighterEffectBonus(caster);
@@ -1269,10 +1824,171 @@ export class GameEngine {
           isBubbling = true;
           bubbleTimer = 0.24;
           bubbleCount = 4;
-          if (reactive) this.announceSkill(caster, 'REACTIVE!');
+          if (reactive) {
+            this.announceSkill(caster, 'REACTIVE!');
+            if (team === 'player') this.progressMetrics.alchemyReactions = (this.progressMetrics.alchemyReactions ?? 0) + 1;
+          }
           this.audio.playCast(power, true);
           break;
         }
+        case 'foam_burst': {
+          const reactive = this.consumeReactiveInk(caster, 'foam_burst');
+          speed *= 1.18;
+          power *= reactive ? 1.18 : 0.96;
+          damageMult *= reactive ? 1.04 : 0.88;
+          isBubbling = true;
+          bubbleTimer = 0.2;
+          bubbleCount = 5;
+          if (reactive && team === 'player') this.progressMetrics.alchemyReactions = (this.progressMetrics.alchemyReactions ?? 0) + 1;
+          break;
+        }
+        case 'rail_lance':
+          speed *= 2.0;
+          damageMult *= 1.14;
+          clashMult *= 1.25;
+          piercesLeft = 1;
+          hitRadiusScale = 0.7;
+          isPinpoint = true;
+          break;
+        case 'split_ricochet':
+          speed *= 1.32;
+          power *= 0.62;
+          damageMult *= 0.85;
+          bouncesLeft = 1;
+          appliesMark = true;
+          multiCount = 2;
+          multiSpread = 0.18;
+          break;
+        case 'twin_feint':
+          speed *= 1.32;
+          damageMult = 0;
+          clashMult *= 0.65;
+          isHallucination = true;
+          multiCount = 2;
+          multiSpread = 0.2;
+          break;
+        case 'rewind_bolt':
+          speed *= 1.36;
+          power *= 0.72;
+          damageMult *= 0.92;
+          multiCount = 2;
+          multiSpread = 0.08;
+          break;
+        case 'razor_gale':
+          speed *= 1.6;
+          power *= 0.62;
+          damageMult *= 0.92;
+          isWindCutter = true;
+          curveDir = caster.facingX >= 0 ? 1 : -1;
+          curveRate = 1.3;
+          multiCount = 2;
+          multiSpread = 0.22;
+          break;
+        case 'twin_current': {
+          const empowered = this.consumeFlowState(caster);
+          speed *= empowered ? 1.42 : 1.24;
+          power *= empowered ? 0.72 : 0.6;
+          damageMult *= empowered ? 1.12 : 0.95;
+          isWaterArc = true;
+          curveDir = caster.facingX >= 0 ? -1 : 1;
+          curveRate = 1.15;
+          multiCount = 2;
+          multiSpread = 0.24;
+          break;
+        }
+        // Dreamweaver projectile skills
+        case 'dream_snare': {
+          // Wandering Ink: drifts cleanly then sharply changes direction ONCE toward rival
+          const emp = caster.reverieTimer > 0 && caster.passiveVariation === 'lucid_drift';
+          if (emp) caster.reverieTimer = 0;
+          speed *= emp ? 1.18 : 0.96;
+          wanderingTurnLeft = 1;
+          wanderingTurnTimer = 0.36;
+          isFrost = emp;
+          frostDuration = 1.8;
+          hitRadiusScale = emp ? 1.25 : 1.1;
+          damageMult *= emp ? 1.18 : 0.95;
+          break;
+        }
+        case 'lucid_orb':
+          speed *= 0.74;
+          isSeeking = true;
+          seekTurnRate = 2.6;
+          isFrost = true;
+          frostDuration = 2.2;
+          damageMult *= 0.85;
+          break;
+        case 'phantom_flutter':
+          speed *= 1.5;
+          power *= 0.6;
+          isWindCutter = true;
+          curveDir = 1;
+          curveRate = 1.4;
+          multiCount = 2;
+          multiSpread = 0.18;
+          break;
+        // Radiant projectile skills
+        case 'prism_beam':
+          // Light Lance: concentrated narrow beam-like projectile piercing 1 weak shot
+          speed *= 2.25;
+          damageMult *= 1.12;
+          clashMult *= 1.18;
+          hitRadiusScale = 0.72;
+          piercesLeft = 1;
+          isPinpoint = true;
+          isLightLance = true;
+          break;
+        case 'dawn_ward':
+          // Prism Split: splits mid-flight into 3 weaker angled radiant beams
+          speed *= 1.45;
+          damageMult *= 0.98;
+          splitPending = true;
+          splitSpread = 0.28;
+          isPrismBeam = true;
+          break;
+        case 'solar_lance':
+          speed *= 1.85;
+          damageMult *= 1.05;
+          piercesLeft = 2;
+          hitRadiusScale = 0.82;
+          isLightLance = true;
+          break;
+        // Astralist projectile skills
+        case 'twin_meteor':
+          speed *= 0.96;
+          power *= 0.58;
+          isExplosive = true;
+          explosiveRadius = 2.5;
+          multiCount = 2;
+          multiSpread = 0.18;
+          isStarShot = true;
+          break;
+        case 'star_weave':
+          speed *= 1.05;
+          power *= 0.48;
+          isSeeking = true;
+          seekTurnRate = 2.5;
+          multiCount = 3;
+          multiSpread = 0.22;
+          isStarShot = true;
+          break;
+        // Trickster projectile skills
+        case 'cluster_bomb':
+          speed *= 1.16;
+          bouncesLeft = 1;
+          isBubbling = true;
+          bubbleTimer = 0.28;
+          bubbleCount = 3;
+          break;
+        case 'decoy_toss':
+          // Zigzag Shot: sharply changes direction 4 times mid-flight!
+          speed *= 1.18;
+          damageMult *= caster.passiveVariation === 'loaded_dice' ? 1.14 : 0.94;
+          clashMult *= 0.88;
+          zigzagTurnsLeft = 4;
+          zigzagTimer = 0.18;
+          zigzagDir = Math.random() > 0.5 ? 1 : -1;
+          break;
       }
     }
 
@@ -1414,12 +2130,23 @@ export class GameEngine {
         isBubbling,
         bubbleTimer,
         bubbleCount,
+        wanderingTurnLeft,
+        wanderingTurnTimer,
+        zigzagTurnsLeft,
+        zigzagTimer,
+        zigzagDir,
+        isLightLance,
+        isPrismBeam,
+        isStarShot,
       });
     }
 
     // Diwa Spirit Link: repeat a weaker copy (55% power) of Diwa's next projectile attack
     if (caster.spiritLinkTimer > 0 && !isHallucination) {
       caster.spiritLinkTimer = 0;
+      if (team === 'player') {
+        this.progressMetrics.spiritLinks = (this.progressMetrics.spiritLinks ?? 0) + 1;
+      }
       const sideX = hDirZ;
       const sideZ = -hDirX;
       const linkOrigin: Vec3 = {
@@ -2182,6 +2909,7 @@ export class GameEngine {
     if (team === 'player') {
       this.stats.playerSpecialsUsed++;
       this.progressMetrics.abilitiesUsed++;
+      this.progressMetrics.ultimatesUsed = (this.progressMetrics.ultimatesUsed ?? 0) + 1;
     }
 
     this.announceSkill(caster, `${ultDef.name.toUpperCase()}!`);
@@ -2444,6 +3172,487 @@ export class GameEngine {
     } else if (ultId === 'magnum_opus') {
       // Talaia: Grand Reaction — corrosion + droplet shower + delayed core blast
       this.triggerGrandReaction(caster, target.pos);
+    } else if (ultId === 'endless_slumber') {
+      // Hiraya: Dreamscape — distorts opponent's view of projectiles & creates multiple false attack indicators
+      const emp = caster.reverieTimer > 0 && caster.passiveVariation === 'lucid_drift';
+      if (emp) caster.reverieTimer = 0;
+      target.dreamscapeTimer = emp ? 6.2 : 5.0;
+      target.slowTimer = Math.max(target.slowTimer, 1.8);
+      const count = emp ? 6 : 5;
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2 + Math.random() * 0.4;
+        const dist = 2.0 + Math.random() * 5.0;
+        const ix = Math.max(-ARENA_HALF_WIDTH + 2, Math.min(ARENA_HALF_WIDTH - 2, target.pos.x + Math.cos(ang) * dist));
+        const iz = Math.max(ARENA_Z_MIN + 2, Math.min(ARENA_Z_MAX - 2, target.pos.z + Math.sin(ang) * dist));
+        this.falseIndicators.push({
+          id: this.nextEntityId++,
+          owner: team,
+          pos: { x: ix, y: 0.12, z: iz },
+          dirX: Math.cos(ang + Math.PI),
+          dirZ: Math.sin(ang + Math.PI),
+          radius: i % 2 === 0 ? 2.4 : 0.9,
+          life: 0,
+          maxLife: 1.6 + (i % 3) * 0.55,
+          kind: i % 2 === 0 ? 'circle' : 'line',
+        });
+      }
+      this.spawnBurst(target.pos, 18, 'vortex');
+      this.audio.playAssassinDecoy();
+    } else if (ultId === 'lucid_eclipse') {
+      // Hiraya alt: twin drifting dream snares + wide slowing haze
+      const dx = target.pos.x - caster.pos.x;
+      const dz = target.pos.z - caster.pos.z;
+      const hLen = Math.max(1e-4, Math.hypot(dx, dz));
+      const fx = dx / hLen;
+      const fz = dz / hLen;
+      this.spawnFrostField(caster, { x: target.pos.x - fz * 2.2, y: 0, z: target.pos.z + fx * 2.2 });
+      this.spawnFrostField(caster, { x: target.pos.x + fz * 2.2, y: 0, z: target.pos.z - fx * 2.2 });
+      target.slowTimer = Math.max(target.slowTimer, 3.8);
+      target.attackLockTimer = Math.max(target.attackLockTimer, 0.35);
+      this.spawnBurst(target.pos, 20, 'vortex');
+    } else if (ultId === 'noon_zenith') {
+      // Sinag: Solar Break — large radiant blast with a wide impact zone after a brief mark
+      this.solarBreaks.push({
+        id: this.nextEntityId++,
+        owner: team,
+        pos: { x: target.pos.x, y: 0.1, z: target.pos.z },
+        radius: 5.8,
+        telegraphTimer: 0.55,
+        telegraphMax: 0.55,
+        activeTimer: 0.42,
+        activeMax: 0.42,
+        detonated: false,
+      });
+      this.audio.playThunder();
+    } else if (ultId === 'solar_corona') {
+      // Sinag alt: massive radial sunburst clearing nearby shots & pushing foe
+      this.spawnResonanceRing(caster);
+      for (const p of this.projectiles) {
+        if (p.owner !== team && !p.isCataclysm && Math.hypot(p.pos.x - caster.pos.x, p.pos.z - caster.pos.z) <= 8.5) {
+          p.remainingPower = 0;
+          this.spawnBurst(p.pos, 5, 'spark');
+        }
+      }
+      const dx = target.pos.x - caster.pos.x;
+      const dz = target.pos.z - caster.pos.z;
+      const dist = Math.max(1e-3, Math.hypot(dx, dz));
+      if (dist <= 9.5) {
+        this.applyDamage(target, 22, false, 'CORONA!', { dirX: dx / dist, dirZ: dz / dist, heavy: true, knockbackMult: 1.75 });
+      }
+      this.particles.push({ pos: { x: caster.pos.x, y: 0.9, z: caster.pos.z }, vel: { x: 0, y: 0, z: 0 }, life: 0, maxLife: 0.5, size: 6.2, kind: 'ring', angle: 0, length: 0 });
+      this.audio.playHeavyImpact();
+    } else if (ultId === 'celestial_alignment') {
+      // Bituin: Celestial Formation — large linked constellation of 6 star projectiles firing in sequence
+      const groupId = this.nextEntityId++;
+      for (let i = 0; i < 6; i++) {
+        this.orbitStars.push({
+          id: this.nextEntityId++,
+          owner: team,
+          kind: 'formation',
+          angle: (i * Math.PI * 2) / 6,
+          orbitRadius: 3.1,
+          orbitHeight: 2.9,
+          launchTimer: 0.45 + i * 0.28,
+          life: 0,
+          maxLife: 4.5,
+          hp: 10,
+          hitFlashTimer: 0,
+          groupId,
+        });
+      }
+      this.spawnBurst(caster.pos, 18, 'spark');
+      this.audio.playBarrier();
+    } else if (ultId === 'supernova_grid') {
+      // Bituin alt: 3 explosive star meteors across the rival's lane
+      const dx = target.pos.x - caster.pos.x;
+      const dz = target.pos.z - caster.pos.z;
+      const hLen = Math.max(1e-4, Math.hypot(dx, dz));
+      const fx = dx / hLen;
+      const fz = dz / hLen;
+      const rx = -fz;
+      const rz = fx;
+      [-3.4, 0, 3.4].forEach((lat, idx) => {
+        const sp: Vec3 = { x: caster.pos.x + rx * lat + fx * 1.6, y: 4.5 + idx * 0.4, z: caster.pos.z + rz * lat + fz * 1.6 };
+        const aim: Vec3 = { x: target.pos.x + rx * lat * 0.55, y: target.pos.y + 1.0, z: target.pos.z + rz * lat * 0.55 };
+        const adx = aim.x - sp.x;
+        const ady = aim.y - sp.y;
+        const adz = aim.z - sp.z;
+        const alen = Math.max(1e-4, Math.hypot(adx, ady, adz));
+        const spd = 27.0;
+        const pwr = 21;
+        this.projectiles.push({
+          id: this.nextEntityId++,
+          owner: team,
+          characterId: caster.characterId,
+          pos: { ...sp },
+          prevPos: { ...sp },
+          originPos: { ...sp },
+          vel: { x: (adx / alen) * spd, y: (ady / alen) * spd, z: (adz / alen) * spd },
+          stroke: { points: buildGlyphPoints('blade'), halfWidth: 0.72, halfHeight: 0.72, hitRadius: 1.0, canonicalLength: pwr },
+          originalPower: pwr,
+          remainingPower: pwr,
+          inkCost: 0,
+          hitRadius: 1.0,
+          speed: spd,
+          damageMultiplier: 1.0,
+          clashPowerMultiplier: 1.25,
+          specialType: 'diamond',
+          skillId: ultId,
+          isOrdinary: false,
+          age: 0,
+          maxAge: 4.0,
+          isEcho: idx > 0,
+          pierceFreeClashUsed: false,
+          piercesLeft: 0,
+          isExplosive: true,
+          explosiveRadius: 3.2,
+          isFrost: false,
+          frostDuration: 0,
+          isThunder: false,
+          chainRange: 0,
+          isCataclysm: false,
+          isSeeking: false,
+          seekTurnRate: 0,
+          splitPending: false,
+          splitTimer: 0,
+          splitSpread: 0,
+          isStarShot: true,
+          rotationAngle: 0,
+          trail: [{ ...sp }],
+        });
+      });
+      this.spawnBurst(caster.pos, 14, 'spark');
+    } else if (ultId === 'wildcard') {
+      // Kislap: Chaos Circuit — creates 3 moving markers & rapidly blinks Kislap between them
+      this.chaosMarkers = this.chaosMarkers.filter((m) => m.owner !== team);
+      for (let i = 0; i < 3; i++) {
+        const ang = (i * Math.PI * 2) / 3;
+        const mx = Math.max(-ARENA_HALF_WIDTH + 2.5, Math.min(ARENA_HALF_WIDTH - 2.5, target.pos.x * 0.5 + caster.pos.x * 0.5 + Math.cos(ang) * 5.2));
+        const mz = Math.max(ARENA_Z_MIN + 2.5, Math.min(ARENA_Z_MAX - 2.5, target.pos.z * 0.5 + caster.pos.z * 0.5 + Math.sin(ang) * 5.2));
+        this.chaosMarkers.push({
+          id: this.nextEntityId++,
+          owner: team,
+          pos: { x: mx, y: 0.14, z: mz },
+          vel: { x: Math.cos(ang + 1.2) * 5.8, y: Math.sin(ang + 1.2) * 5.8 },
+          orbitAngle: ang,
+          life: 0,
+          maxLife: 2.2,
+        });
+      }
+      caster.chaosCircuitTimer = 1.8;
+      caster.chaosCircuitStepTimer = 0.08;
+      caster.chaosCircuitHopsLeft = 4;
+      this.spawnBurst(caster.pos, 14, 'spark');
+      this.audio.playDash();
+    } else if (ultId === 'jackpot_chaos') {
+      // Kislap alt: 4 rapid bouncing bombs + snap trap
+      const dx = target.pos.x - caster.pos.x;
+      const dz = target.pos.z - caster.pos.z;
+      const hLen = Math.max(1e-4, Math.hypot(dx, dz));
+      const fx = dx / hLen;
+      const fz = dz / hLen;
+      const baseAngle = Math.atan2(fz, fx);
+      for (let i = 0; i < 4; i++) {
+        const ang = baseAngle + (i - 1.5) * 0.34;
+        const dirX = Math.cos(ang);
+        const dirZ = Math.sin(ang);
+        const sp: Vec3 = { x: caster.pos.x + dirX * 1.4, y: caster.pos.y + 1.35, z: caster.pos.z + dirZ * 1.4 };
+        const spd = 28.0 + (i % 2) * 3.0;
+        const pwr = 14;
+        this.projectiles.push({
+          id: this.nextEntityId++,
+          owner: team,
+          characterId: caster.characterId,
+          pos: { ...sp },
+          prevPos: { ...sp },
+          originPos: { ...sp },
+          vel: { x: dirX * spd, y: 0.08 * spd, z: dirZ * spd },
+          stroke: { points: buildGlyphPoints('cataclysm'), halfWidth: 0.56, halfHeight: 0.56, hitRadius: 0.82, canonicalLength: pwr },
+          originalPower: pwr,
+          remainingPower: pwr,
+          inkCost: 0,
+          hitRadius: 0.82,
+          speed: spd,
+          damageMultiplier: 1.0,
+          clashPowerMultiplier: 1.05,
+          specialType: 'circle',
+          skillId: ultId,
+          isOrdinary: false,
+          age: 0,
+          maxAge: 4.2,
+          isEcho: i > 0,
+          pierceFreeClashUsed: false,
+          piercesLeft: 0,
+          isExplosive: i % 2 === 0,
+          explosiveRadius: 2.0,
+          isFrost: false,
+          frostDuration: 0,
+          isThunder: false,
+          chainRange: 0,
+          isCataclysm: false,
+          isSeeking: false,
+          seekTurnRate: 0,
+          splitPending: false,
+          splitTimer: 0,
+          splitSpread: 0,
+          bouncesLeft: 3,
+          rotationAngle: 0,
+          trail: [{ ...sp }],
+        });
+      }
+      this.spawnInkMine(caster, target.pos, fx, fz);
+      this.spawnBurst(caster.pos, 14, 'spark');
+    } else if (ultId === 'meteor_volley') {
+      // Tala alt: Pinpoint Barrage — 3 rapid converging needle shots
+      const dx = target.pos.x - caster.pos.x;
+      const dz = target.pos.z - caster.pos.z;
+      const hLen = Math.max(1e-4, Math.hypot(dx, dz));
+      const fx = dx / hLen;
+      const fz = dz / hLen;
+      const rx = -fz;
+      const rz = fx;
+      [-2.2, 0, 2.2].forEach((lat, idx) => {
+        const sp: Vec3 = { x: caster.pos.x + rx * lat + fx * 1.2, y: caster.pos.y + 1.5, z: caster.pos.z + rz * lat + fz * 1.2 };
+        const adx = target.pos.x - sp.x;
+        const ady = target.pos.y + 1.2 - sp.y;
+        const adz = target.pos.z - sp.z;
+        const alen = Math.max(1e-4, Math.hypot(adx, ady, adz));
+        const spd = 44.0;
+        this.projectiles.push({
+          id: this.nextEntityId++,
+          owner: team,
+          characterId: caster.characterId,
+          pos: { ...sp },
+          prevPos: { ...sp },
+          originPos: { ...sp },
+          vel: { x: (adx / alen) * spd, y: (ady / alen) * spd, z: (adz / alen) * spd },
+          stroke: { points: buildGlyphPoints('blade'), halfWidth: 0.34, halfHeight: 0.34, hitRadius: 0.65, canonicalLength: 18 },
+          originalPower: 18,
+          remainingPower: 18,
+          inkCost: 0,
+          hitRadius: 0.65,
+          speed: spd,
+          damageMultiplier: 1.05,
+          clashPowerMultiplier: 1.1,
+          specialType: 'diamond',
+          skillId: 'meteor_volley',
+          isOrdinary: false,
+          age: 0,
+          maxAge: 3.0,
+          isEcho: idx > 0,
+          pierceFreeClashUsed: false,
+          piercesLeft: 1,
+          isExplosive: false,
+          explosiveRadius: 0,
+          isFrost: false,
+          frostDuration: 0,
+          isThunder: false,
+          chainRange: 0,
+          isCataclysm: false,
+          isSeeking: false,
+          seekTurnRate: 0,
+          splitPending: false,
+          splitTimer: 0,
+          splitSpread: 0,
+          isPinpoint: true,
+          rotationAngle: 0,
+          trail: [{ ...sp }],
+        });
+      });
+    } else if (ultId === 'phantom_parade') {
+      // Nico alt: 3 flanking decoys + crossing phantom bolts
+      const dx = target.pos.x - caster.pos.x;
+      const dz = target.pos.z - caster.pos.z;
+      const hLen = Math.max(1e-4, Math.hypot(dx, dz));
+      const fx = dx / hLen;
+      const fz = dz / hLen;
+      this.spawnDecoy(caster, fx, fz, true);
+      this.spawnDecoy(caster, -fz, fx, false);
+      caster.masqueradeCharges = 2;
+      caster.masqueradeTimer = 5.5;
+      [-0.35, 0, 0.35].forEach((offset, idx) => {
+        const ang = Math.atan2(fz, fx) + offset;
+        const dirX = Math.cos(ang);
+        const dirZ = Math.sin(ang);
+        const sp: Vec3 = { x: caster.pos.x + dirX * 1.4, y: caster.pos.y + 1.35, z: caster.pos.z + dirZ * 1.4 };
+        const spd = 29.0;
+        this.projectiles.push({
+          id: this.nextEntityId++,
+          owner: team,
+          characterId: caster.characterId,
+          pos: { ...sp },
+          prevPos: { ...sp },
+          originPos: { ...sp },
+          vel: { x: dirX * spd, y: 0, z: dirZ * spd },
+          stroke: { points: buildGlyphPoints('blade'), halfWidth: 0.48, halfHeight: 0.48, hitRadius: 0.72, canonicalLength: 14 },
+          originalPower: 14,
+          remainingPower: 14,
+          inkCost: 0,
+          hitRadius: 0.72,
+          speed: spd,
+          damageMultiplier: 0.95,
+          clashPowerMultiplier: 0.95,
+          specialType: 'diamond',
+          skillId: 'phantom_parade',
+          isOrdinary: false,
+          age: 0,
+          maxAge: 3.5,
+          isEcho: idx > 0,
+          pierceFreeClashUsed: false,
+          piercesLeft: 0,
+          isExplosive: false,
+          explosiveRadius: 0,
+          isFrost: false,
+          frostDuration: 0,
+          isThunder: false,
+          chainRange: 0,
+          isCataclysm: false,
+          isSeeking: true,
+          seekTurnRate: 1.1,
+          splitPending: false,
+          splitTimer: 0,
+          splitSpread: 0,
+          rotationAngle: 0,
+          trail: [{ ...sp }],
+        });
+      });
+    } else if (ultId === 'time_dilation') {
+      // Sabel alt: extended Haste + wide stasis seal + slow
+      const dx = target.pos.x - caster.pos.x;
+      const dz = target.pos.z - caster.pos.z;
+      const hLen = Math.max(1e-4, Math.hypot(dx, dz));
+      this.triggerHastePulse(caster);
+      caster.hasteTimer = Math.max(caster.hasteTimer, 5.5);
+      this.spawnStasisSeal(caster, { x: (caster.pos.x + target.pos.x) * 0.5, y: 1.2, z: (caster.pos.z + target.pos.z) * 0.5 }, dx / hLen, dz / hLen);
+      target.slowTimer = Math.max(target.slowTimer, 3.6);
+      this.spawnBurst(caster.pos, 14, 'vortex');
+    } else if (ultId === 'ink_legion') {
+      // Ramon alt: 2 ink hounds + 2 wisps
+      const dx = target.pos.x - caster.pos.x;
+      const dz = target.pos.z - caster.pos.z;
+      const hLen = Math.max(1e-4, Math.hypot(dx, dz));
+      const fx = dx / hLen;
+      const fz = dz / hLen;
+      this.spawnInkHound(caster, fx, fz);
+      this.spawnInkHound(caster, fx * 0.9 - fz * 0.35, fz * 0.9 + fx * 0.35);
+      this.spawnPackWisps(caster, fx, fz);
+    } else if (ultId === 'cyclone_barrage') {
+      // Amihan alt: 2 twin cyclones sweeping both sides of lane
+      const dx = target.pos.x - caster.pos.x;
+      const dz = target.pos.z - caster.pos.z;
+      const hLen = Math.max(1e-4, Math.hypot(dx, dz));
+      const fx = dx / hLen;
+      const fz = dz / hLen;
+      this.spawnWindZone(caster, 'cyclone', { x: target.pos.x - fz * 2.8, y: 0, z: target.pos.z + fx * 2.8 }, fx, fz);
+      this.spawnWindZone(caster, 'cyclone', { x: target.pos.x + fz * 2.8, y: 0, z: target.pos.z - fx * 2.8 }, fx, fz);
+      if (team === 'player') this.progressMetrics.windDisrupts = (this.progressMetrics.windDisrupts ?? 0) + 1;
+    } else if (ultId === 'citadel_breaker') {
+      // Bayani alt: armor + charging surge + shockwave ring
+      const dx = target.pos.x - caster.pos.x;
+      const dz = target.pos.z - caster.pos.z;
+      const hLen = Math.max(1e-4, Math.hypot(dx, dz));
+      caster.braceTimer = Math.max(caster.braceTimer, 2.2);
+      this.triggerChargeLine(caster, dx / hLen, dz / hLen);
+      this.spawnResonanceRing(caster);
+    } else if (ultId === 'symphony_burst') {
+      // Lira alt: 3 rapid wide forward sound pulses
+      const dx = target.pos.x - caster.pos.x;
+      const dz = target.pos.z - caster.pos.z;
+      const hLen = Math.max(1e-4, Math.hypot(dx, dz));
+      const base = Math.atan2(dz / hLen, dx / hLen);
+      [-0.36, 0, 0.36].forEach((ang) => {
+        this.spawnPulseNote(caster, Math.cos(base + ang), Math.sin(base + ang));
+      });
+    } else if (ultId === 'grand_ambush') {
+      // Datu alt: command zone + flanking triplines + decoy marker
+      const dx = target.pos.x - caster.pos.x;
+      const dz = target.pos.z - caster.pos.z;
+      const hLen = Math.max(1e-4, Math.hypot(dx, dz));
+      const fx = dx / hLen;
+      const fz = dz / hLen;
+      this.spawnCommandZone(caster);
+      this.spawnTripline(caster, { x: target.pos.x - fz * 2.2, y: 0, z: target.pos.z + fx * 2.2 }, fx, fz);
+      this.spawnTripline(caster, { x: target.pos.x + fz * 2.2, y: 0, z: target.pos.z - fx * 2.2 }, fx, fz);
+      this.spawnDecoyMarker(caster, { x: target.pos.x, y: 0, z: target.pos.z }, fx, fz);
+    } else if (ultId === 'ancestral_choir') {
+      // Diwa alt: 3 aggressive attack wisps + instant Spirit Link
+      this.spawnSpirit(caster, 'wisp', -0.9, 6.2);
+      this.spawnSpirit(caster, 'wisp', 0, 6.2);
+      this.spawnSpirit(caster, 'wisp', 0.9, 6.2);
+      caster.spiritLinkTimer = 6.5;
+    } else if (ultId === 'abyssal_surge') {
+      // Agos alt: whirlpool ahead + heavy surge wave
+      const dx = target.pos.x - caster.pos.x;
+      const dz = target.pos.z - caster.pos.z;
+      const hLen = Math.max(1e-4, Math.hypot(dx, dz));
+      this.spawnUndertow(caster, target.pos);
+      this.spawnSurgeWall(caster, dx / hLen, dz / hLen);
+    } else if (ultId === 'siege_factory') {
+      // Lakan alt: repeater turret + barrier node + ink mine
+      const dx = target.pos.x - caster.pos.x;
+      const dz = target.pos.z - caster.pos.z;
+      const hLen = Math.max(1e-4, Math.hypot(dx, dz));
+      this.spawnRepeater(caster, dx / hLen, dz / hLen);
+      this.spawnBarrierNode(caster, dx / hLen, dz / hLen);
+      this.spawnInkMine(caster, target.pos, dx / hLen, dz / hLen);
+    } else if (ultId === 'philosopher_blast') {
+      // Talaia alt: twin volatile reaction zones + droplet burst
+      const dx = target.pos.x - caster.pos.x;
+      const dz = target.pos.z - caster.pos.z;
+      const hLen = Math.max(1e-4, Math.hypot(dx, dz));
+      const fx = dx / hLen;
+      const fz = dz / hLen;
+      this.spawnAlchemyZone(caster, 'volatile', { x: target.pos.x - fz * 2.3, y: 0, z: target.pos.z + fx * 2.3 });
+      this.spawnAlchemyZone(caster, 'volatile', { x: target.pos.x + fz * 2.3, y: 0, z: target.pos.z - fx * 2.3 });
+      if (team === 'player') this.progressMetrics.alchemyReactions = (this.progressMetrics.alchemyReactions ?? 0) + 1;
+      for (const angOff of [-0.24, 0, 0.24]) {
+        const ang = Math.atan2(fz, fx) + angOff;
+        const dirX = Math.cos(ang);
+        const dirZ = Math.sin(ang);
+        const sp: Vec3 = { x: caster.pos.x + dirX * 1.4, y: caster.pos.y + 1.35, z: caster.pos.z + dirZ * 1.4 };
+        this.projectiles.push({
+          id: this.nextEntityId++,
+          owner: team,
+          characterId: caster.characterId,
+          pos: { ...sp },
+          prevPos: { ...sp },
+          originPos: { ...sp },
+          vel: { x: dirX * 26, y: 2.0, z: dirZ * 26 },
+          stroke: { points: buildGlyphPoints('cataclysm'), halfWidth: 0.45, halfHeight: 0.45, hitRadius: 0.65, canonicalLength: 12 },
+          originalPower: 12,
+          remainingPower: 12,
+          inkCost: 0,
+          hitRadius: 0.65,
+          speed: 26,
+          damageMultiplier: 0.95,
+          clashPowerMultiplier: 0.9,
+          specialType: 'circle',
+          skillId: 'philosopher_blast',
+          isOrdinary: false,
+          age: 0,
+          maxAge: 3.4,
+          isEcho: angOff !== 0,
+          pierceFreeClashUsed: false,
+          piercesLeft: 0,
+          isExplosive: true,
+          explosiveRadius: 2.0,
+          isFrost: false,
+          frostDuration: 0,
+          isThunder: false,
+          chainRange: 0,
+          isCataclysm: false,
+          isSeeking: false,
+          seekTurnRate: 0,
+          splitPending: false,
+          splitTimer: 0,
+          splitSpread: 0,
+          isBubbling: true,
+          bubbleTimer: 0.45,
+          bubbleCount: 1,
+          rotationAngle: 0,
+          trail: [{ ...sp }],
+        });
+      }
     }
 
     this.emitHud();
@@ -2635,6 +3844,7 @@ export class GameEngine {
           this.evadedProjectileIds.add(p.id);
           this.progressMetrics.evades++;
           this.player.dodgeTrailTimer = 0.36;
+          this.onFighterEvadeSuccess(this.player);
           this.spawnBurst(this.player.pos, 4, 'line');
           this.audio.playDodgeSuccess();
         }
@@ -2647,6 +3857,7 @@ export class GameEngine {
         if (dist < p.hitRadius + 3.4) {
           this.oppEvadedProjectileIds.add(p.id);
           this.opponent.dodgeTrailTimer = 0.36;
+          this.onFighterEvadeSuccess(this.opponent);
           this.spawnBurst(this.opponent.pos, 4, 'line');
         }
       }
@@ -2694,8 +3905,11 @@ export class GameEngine {
     this.updateWaves(dt);
     this.updateMechanisms(dt);
     this.updateAlchemyZones(dt);
+    this.updateArenaHazard(dt);
+    this.updateFourHeroSystems(dt);
 
     this.updateProjectiles(dt);
+    this.resolveProjectileOrbitStarCollisions();
     this.resolveProjectileSpiritCollisions();
     this.resolveProjectileBarrierCollisions();
     this.resolveProjectileObstacleCollisions();
@@ -2932,6 +4146,38 @@ export class GameEngine {
     if (f.lastStandTimer > 0) f.lastStandTimer = Math.max(0, f.lastStandTimer - dt);
     if (f.spiritGuardCooldown > 0) f.spiritGuardCooldown = Math.max(0, f.spiritGuardCooldown - dt);
     if (f.spiritLinkTimer > 0) f.spiritLinkTimer = Math.max(0, f.spiritLinkTimer - dt);
+    if (f.reverieTimer > 0) f.reverieTimer = Math.max(0, f.reverieTimer - dt);
+    if (f.dreamVeilTimer > 0) f.dreamVeilTimer = Math.max(0, f.dreamVeilTimer - dt);
+    if (f.dreamscapeTimer > 0) f.dreamscapeTimer = Math.max(0, f.dreamscapeTimer - dt);
+    if (f.radiantFocusDecayTimer > 0) {
+      f.radiantFocusDecayTimer = Math.max(0, f.radiantFocusDecayTimer - dt);
+      if (f.radiantFocusDecayTimer === 0) f.radiantFocusStacks = 0;
+    }
+    if (f.orbitStarCooldown > 0) f.orbitStarCooldown = Math.max(0, f.orbitStarCooldown - dt);
+    // Bituin Orbit passive: periodically spawns 1 small orbiting star construct
+    if (
+      this.phase === 'PLAYING' &&
+      f.characterId === 'astralist' &&
+      f.passiveVariation === 'star_chart' &&
+      f.orbitStarCooldown <= 0
+    ) {
+      const hasPassive = this.orbitStars.some((os) => os.owner === f.team && os.kind === 'passive' && os.hp > 0);
+      if (!hasPassive) {
+        this.orbitStars.push({
+          id: this.nextEntityId++,
+          owner: f.team,
+          kind: 'passive',
+          angle: Math.random() * Math.PI * 2,
+          orbitRadius: 1.75,
+          orbitHeight: 1.45,
+          launchTimer: -1,
+          life: 0,
+          maxLife: 99,
+          hp: 14,
+          hitFlashTimer: 0,
+        });
+      }
+    }
 
     // Record lightweight rewind history for Chronomancer during active matches
     if (this.phase === 'PLAYING' && f.characterId === 'chronomancer') {
@@ -3313,8 +4559,8 @@ export class GameEngine {
 
       for (const p of this.projectiles) {
         if (p.remainingPower <= 0.1 || p.isCataclysm) continue;
-        // Repulse field affects only ENEMY projectiles; Gravity Well affects ALL nearby
-        if (gw.isRepulse && p.owner === gw.owner) continue;
+        // Repulse field & Gravity Star affect only ENEMY projectiles; Gravity Well affects ALL nearby
+        if ((gw.isRepulse || gw.isGravityStar) && p.owner === gw.owner) continue;
 
         const dx = gw.pos.x - p.pos.x;
         const dy = gw.pos.y - p.pos.y;
@@ -3423,7 +4669,7 @@ export class GameEngine {
         continue;
       }
 
-      // Seeking Sigils gently steer toward opponent over time while traveling slower
+      // Seeking Sigils gently steer toward opponent over time (halved if target has Dream Veil!)
       if (p.isSeeking && p.remainingPower > 0.1) {
         const target = p.owner === 'player' ? this.opponent : this.player;
         const dx = target.pos.x - p.pos.x;
@@ -3433,11 +4679,47 @@ export class GameEngine {
         let diff = desiredAng - curAng;
         while (diff > Math.PI) diff -= Math.PI * 2;
         while (diff < -Math.PI) diff += Math.PI * 2;
-        const maxTurn = p.seekTurnRate * dt;
+        const veilMult = target.dreamVeilTimer > 0 ? 0.42 : 1.0;
+        const maxTurn = p.seekTurnRate * veilMult * dt;
         const nextAng = curAng + Math.max(-maxTurn, Math.min(maxTurn, diff));
         const hSpd = Math.max(4, Math.hypot(p.vel.x, p.vel.z));
         p.vel.x = Math.sin(nextAng) * hSpd;
         p.vel.z = Math.cos(nextAng) * hSpd;
+      }
+
+      // Hiraya Wandering Ink: sharply changes direction ONCE mid-flight toward rival
+      if (p.wanderingTurnLeft && p.wanderingTurnLeft > 0 && p.remainingPower > 0.1) {
+        p.wanderingTurnTimer = (p.wanderingTurnTimer ?? 0.35) - dt;
+        if (p.wanderingTurnTimer <= 0) {
+          p.wanderingTurnLeft = 0;
+          const target = p.owner === 'player' ? this.opponent : this.player;
+          const dx = target.pos.x - p.pos.x;
+          const dz = target.pos.z - p.pos.z;
+          const hLen = Math.max(1e-4, Math.hypot(dx, dz));
+          const hSpd = Math.max(18, Math.hypot(p.vel.x, p.vel.z) * 1.25);
+          p.vel.x = (dx / hLen) * hSpd;
+          p.vel.z = (dz / hLen) * hSpd;
+          this.spawnBurst(p.pos, 7, 'vortex');
+          this.spawnFloatingText(p.pos, 'SHIFT!', true, 0.85);
+          this.audio.playCast(10, true);
+        }
+      }
+
+      // Kislap Zigzag Shot: snaps lateral heading left/right multiple times mid-flight
+      if (p.zigzagTurnsLeft && p.zigzagTurnsLeft > 0 && p.remainingPower > 0.1) {
+        p.zigzagTimer = (p.zigzagTimer ?? 0.18) - dt;
+        if (p.zigzagTimer <= 0) {
+          p.zigzagTurnsLeft--;
+          p.zigzagTimer = 0.2;
+          p.zigzagDir = -(p.zigzagDir ?? 1);
+          const target = p.owner === 'player' ? this.opponent : this.player;
+          const baseAng = Math.atan2(target.pos.x - p.pos.x, target.pos.z - p.pos.z);
+          const nextAng = baseAng + p.zigzagDir * 0.56;
+          const hSpd = Math.max(18, Math.hypot(p.vel.x, p.vel.z));
+          p.vel.x = Math.sin(nextAng) * hSpd;
+          p.vel.z = Math.cos(nextAng) * hSpd;
+          this.spawnBurst(p.pos, 4, 'spark');
+        }
       }
 
       // Wind Cutter / Water Arc: curved projectile arcs laterally
@@ -3981,6 +5263,9 @@ export class GameEngine {
           this.applyDamage(target, 7, false, 'TRIPPED!');
           this.spawnBurst({ x: cx, y: 0.4, z: cz }, 10, 'spark');
         }
+        if (tw.owner === 'player') {
+          this.progressMetrics.trapHits = (this.progressMetrics.trapHits ?? 0) + 1;
+        }
         this.audio.playLightImpact();
       }
     }
@@ -4007,6 +5292,9 @@ export class GameEngine {
             s.caughtProjectileId = p.id;
             s.holdTimer = 1.25;
             p.frozenTimer = 1.25;
+            if (s.owner === 'player') {
+              this.progressMetrics.stasisCatches = (this.progressMetrics.stasisCatches ?? 0) + 1;
+            }
             this.spawnBurst(p.pos, 9, 'spark');
             this.spawnFloatingText({ x: p.pos.x, y: p.pos.y + 1.0, z: p.pos.z }, 'STASIS!', true, 1.05);
             this.audio.playBlock(true);
@@ -4083,6 +5371,9 @@ export class GameEngine {
           c.hp = 0;
         } else if (!decoyTarget && dist <= c.radius + FIGHTER_RADIUS + 0.2 && enemyFighter.pos.y < 1.15) {
           this.applyDamage(enemyFighter, c.damage, false, 'BITE!', { dirX, dirZ, knockbackMult: 0.7 });
+          if (c.owner === 'player') {
+            this.progressMetrics.constructHits = (this.progressMetrics.constructHits ?? 0) + 1;
+          }
           this.spawnBurst(c.pos, 10, 'drop');
           c.hp = 0;
         }
@@ -4159,6 +5450,9 @@ export class GameEngine {
           c.hp = 0;
         } else if (!decoyTarget && dist <= c.radius + FIGHTER_RADIUS + 0.15 && Math.abs(enemyFighter.pos.y + 1.2 - c.pos.y) < 1.35) {
           this.applyDamage(enemyFighter, c.damage, false, 'WISP!', { dirX, dirZ, knockbackMult: 0.45 });
+          if (c.owner === 'player') {
+            this.progressMetrics.constructHits = (this.progressMetrics.constructHits ?? 0) + 1;
+          }
           this.spawnBurst(c.pos, 8, 'spark');
           c.hp = 0;
         }
@@ -4188,6 +5482,9 @@ export class GameEngine {
             this.spawnBurst(decoyTarget.pos, 12, 'spark');
           } else {
             this.applyDamage(enemyFighter, c.damage, false, 'COLOSSUS!', { dirX, dirZ, heavy: true, knockbackMult: 1.45 });
+            if (c.owner === 'player') {
+              this.progressMetrics.constructHits = (this.progressMetrics.constructHits ?? 0) + 1;
+            }
           }
           this.particles.push({
             pos: { x: c.pos.x, y: 0.4, z: c.pos.z },
@@ -4493,6 +5790,9 @@ export class GameEngine {
             dirZ: dx / d,
             knockbackMult: 0.65,
           });
+          if (wz.owner === 'player') {
+            this.progressMetrics.windDisrupts = (this.progressMetrics.windDisrupts ?? 0) + 1;
+          }
         }
       }
 
@@ -4903,6 +6203,9 @@ export class GameEngine {
           const nz = d > 1e-3 ? dz / d : 1;
           if (w.kind === 'ring') {
             this.clearDrawingPreview(foe.team, true);
+            if (w.owner === 'player') {
+              this.progressMetrics.soundDisrupts = (this.progressMetrics.soundDisrupts ?? 0) + 1;
+            }
           }
           this.applyDamage(foe, w.damage, false, w.kind === 'crescendo' ? 'CRESCENDO!' : 'WAVE!', {
             dirX: nx,
@@ -5197,6 +6500,9 @@ export class GameEngine {
             s.hitFlashTimer = 0.18;
             p.remainingPower = Math.max(0, p.remainingPower - absorb);
             this.spawnFloatingText({ x: s.pos.x, y: s.pos.y + 0.9, z: s.pos.z }, 'GUARDED!', true, 0.88);
+            if (s.owner === 'player') {
+              this.progressMetrics.spiritBlocks = (this.progressMetrics.spiritBlocks ?? 0) + 1;
+            }
             this.spawnBurst(s.pos, 8, 'spark');
             this.audio.playBlock(false);
             if (p.remainingPower <= 0.1) break;
@@ -5383,6 +6689,9 @@ export class GameEngine {
               heavy: w.kind === 'tidal_collapse',
               knockbackMult: w.kind === 'tidal_collapse' ? 1.8 : 1.1,
             });
+            if (w.owner === 'player') {
+              this.progressMetrics.waveHits = (this.progressMetrics.waveHits ?? 0) + 1;
+            }
             this.spawnBurst(foe.pos, 12, 'drop');
             this.audio.playHeavyImpact();
           }
@@ -5565,6 +6874,9 @@ export class GameEngine {
           const dz = foe.pos.z - m.pos.z;
           const d = Math.max(1e-3, Math.hypot(dx, dz));
           this.applyDamage(foe, 15, false, 'MINE!', { dirX: dx / d, dirZ: dz / d, heavy: true, knockbackMult: 1.3 });
+          if (m.owner === 'player') {
+            this.progressMetrics.trapHits = (this.progressMetrics.trapHits ?? 0) + 1;
+          }
           foe.slowTimer = Math.max(foe.slowTimer, 1.4);
           this.spawnBurst(m.pos, 12, 'spark');
           this.particles.push({ pos: { x: m.pos.x, y: 0.3, z: m.pos.z }, vel: { x: 0, y: 0, z: 0 }, life: 0, maxLife: 0.35, size: 2.2, kind: 'ring', angle: 0, length: 0 });
@@ -5816,6 +7128,9 @@ export class GameEngine {
               heavy: true,
               knockbackMult: az.kind === 'grand_reaction' ? 1.6 : 1.25,
             });
+            if (az.owner === 'player') {
+              this.progressMetrics.alchemyReactions = (this.progressMetrics.alchemyReactions ?? 0) + 1;
+            }
           }
           // Blast destroys weak enemy projectiles and chips enemy barriers inside
           for (const p of this.projectiles) {
@@ -6171,6 +7486,9 @@ export class GameEngine {
           target.braceTimer = 0.45;
           const chipDmg = Math.max(1, Math.round(p.remainingPower * DAMAGE_PER_POWER * (1 - absorbFrac)));
           this.applyDamage(target, chipDmg, false, 'ABSORBED!');
+          if (target.team === 'player') {
+            this.progressMetrics.counterBlocks = (this.progressMetrics.counterBlocks ?? 0) + 1;
+          }
           const attacker = target.team === 'player' ? this.opponent : this.player;
           const rx = attacker.pos.x - target.pos.x;
           const rz = attacker.pos.z - target.pos.z;
@@ -6289,6 +7607,19 @@ export class GameEngine {
         if (shooter.characterId === 'resonator') {
           shooter.harmonicStacks = Math.min(3, shooter.harmonicStacks + 1);
         }
+        // Sinag Bright Focus passive: consecutive accurate hits stack up to 4 (+24% projectile strength)
+        if (shooter.characterId === 'radiant' && shooter.passiveVariation === 'sunburst' && !p.isHallucination) {
+          shooter.radiantFocusStacks = Math.min(4, shooter.radiantFocusStacks + 1);
+          shooter.radiantFocusDecayTimer = 6.5;
+          if (shooter.radiantFocusStacks >= 2) {
+            this.spawnFloatingText(
+              { x: shooter.pos.x, y: shooter.pos.y + 2.75, z: shooter.pos.z },
+              `FOCUS ×${shooter.radiantFocusStacks}`,
+              true,
+              0.84
+            );
+          }
+        }
 
         if (p.appliesMark) {
           target.markedTimer = 4.5;
@@ -6300,8 +7631,34 @@ export class GameEngine {
           );
         }
 
-        if (p.owner === 'player' && (p.isExplosive || p.isFrost || p.isThunder)) {
-          this.progressMetrics.elementalHits++;
+        if (p.owner === 'player') {
+          if (p.isExplosive || p.isFrost || p.isThunder) {
+            this.progressMetrics.elementalHits++;
+          }
+          if (p.inkCost >= 25) {
+            this.progressMetrics.highInkHits = (this.progressMetrics.highInkHits ?? 0) + 1;
+          }
+          if (!shooter.isGrounded) {
+            this.progressMetrics.aerialHits = (this.progressMetrics.aerialHits ?? 0) + 1;
+          }
+          if (Math.hypot(p.pos.x - p.originPos.x, p.pos.z - p.originPos.z) >= 14) {
+            this.progressMetrics.longRangeHits = (this.progressMetrics.longRangeHits ?? 0) + 1;
+          }
+          if (p.hasBounced) {
+            this.progressMetrics.bouncesHit = (this.progressMetrics.bouncesHit ?? 0) + 1;
+          }
+          if (p.isWaterArc) {
+            this.progressMetrics.waveHits = (this.progressMetrics.waveHits ?? 0) + 1;
+          }
+          if (bonusTag === 'MARKED!') {
+            this.progressMetrics.markHits = (this.progressMetrics.markHits ?? 0) + 1;
+          }
+          if (p.isTurretDart) {
+            this.progressMetrics.constructHits = (this.progressMetrics.constructHits ?? 0) + 1;
+          }
+          if (p.isSpiritBolt) {
+            this.progressMetrics.spiritLinks = (this.progressMetrics.spiritLinks ?? 0) + 1;
+          }
         }
 
         if (p.isFrost) {
@@ -6601,9 +7958,514 @@ export class GameEngine {
     if (f.spiritLinkTimer > 0) out.push('LINK');
     if (f.flowStateCharge >= 0.45) out.push('FLOW');
     if (f.characterId === 'alchemist' && f.reactiveReady) out.push('REACTIVE');
+    if (f.reverieTimer > 0) out.push('REVERIE');
+    if (f.dreamVeilTimer > 0) out.push('VEIL');
+    if (f.dreamscapeTimer > 0) out.push('DISTORT');
+    if (f.radiantFocusStacks > 0) out.push(`FOCUS×${f.radiantFocusStacks}`);
+    if (f.chaosCircuitTimer > 0) out.push('CIRCUIT');
     if (f.slowTimer > 0) out.push('SLOW');
     if (f.attackLockTimer > 0) out.push('DASH');
     return out;
+  }
+
+  private onFighterEvadeSuccess(f: FighterState): void {
+    // Hiraya Reverie passive: evading an attack empowers the next illusion ability
+    if (f.characterId === 'dreamweaver' && f.passiveVariation === 'lucid_drift') {
+      f.reverieTimer = 5.0;
+      this.spawnFloatingText(
+        { x: f.pos.x, y: f.pos.y + 2.6, z: f.pos.z },
+        'REVERIE!',
+        true,
+        0.92
+      );
+    }
+    // Kislap Unpredictable passive: evading reduces active normal skill cooldowns by 1.2s
+    if (f.characterId === 'trickster' && f.passiveVariation === 'quick_wit') {
+      let reduced = false;
+      for (const slot of ['skill1', 'skill2', 'skill3'] as SkillSlotId[]) {
+        if (f.skillCooldowns[slot] > 0) {
+          f.skillCooldowns[slot] = Math.max(0, f.skillCooldowns[slot] - 1.2);
+          reduced = true;
+        }
+      }
+      if (reduced) {
+        this.spawnFloatingText(
+          { x: f.pos.x, y: f.pos.y + 2.6, z: f.pos.z },
+          'CD -1.2s',
+          true,
+          0.9
+        );
+      }
+    }
+  }
+
+  private spawnFalseGround(caster: FighterState, aimTarget: Vec3, empowered: boolean): void {
+    const pos = {
+      x: Math.max(-ARENA_HALF_WIDTH + 2.2, Math.min(ARENA_HALF_WIDTH - 2.2, aimTarget.x)),
+      y: 0.05,
+      z: Math.max(ARENA_Z_MIN + 2.2, Math.min(ARENA_Z_MAX - 2.2, aimTarget.z)),
+    };
+    this.falseGrounds.push({
+      id: this.nextEntityId++,
+      owner: caster.team,
+      pos,
+      radius: empowered ? 3.5 : 2.8,
+      life: 0,
+      maxLife: empowered ? 6.5 : 5.2,
+      empowered,
+      triggeredBurst: false,
+    });
+    this.spawnBurst(pos, 8, 'vortex');
+  }
+
+  private spawnStarfall(caster: FighterState, targetPos: Vec3): void {
+    const offsets: Array<[number, number]> = [
+      [0, 0],
+      [-2.5, 1.4],
+      [2.5, -1.2],
+    ];
+    offsets.forEach(([ox, oz], idx) => {
+      const mx = Math.max(-ARENA_HALF_WIDTH + 1.8, Math.min(ARENA_HALF_WIDTH - 1.8, targetPos.x + ox));
+      const mz = Math.max(ARENA_Z_MIN + 1.8, Math.min(ARENA_Z_MAX - 1.8, targetPos.z + oz));
+      const delay = 0.42 + idx * 0.28;
+      this.starfallMarks.push({
+        id: this.nextEntityId++,
+        owner: caster.team,
+        pos: { x: mx, y: 0.08, z: mz },
+        radius: 1.85,
+        delayTimer: delay,
+        delayMax: delay,
+        dropped: false,
+        life: 0,
+        maxLife: delay + 0.55,
+      });
+    });
+  }
+
+  private performBlinkTrail(caster: FighterState, dirX: number, dirZ: number, targetPos: Vec3): void {
+    // Prefer dashing laterally away from threat/aim for unpredictable feints
+    const latSign = Math.random() > 0.5 ? 1 : -1;
+    const dashX = dirX * 0.45 + -dirZ * latSign * 0.89;
+    const dashZ = dirZ * 0.45 + dirX * latSign * 0.89;
+    const dLen = Math.max(1e-4, Math.hypot(dashX, dashZ));
+    const nx = dashX / dLen;
+    const nz = dashZ / dLen;
+    const start = { ...caster.pos };
+    for (let i = 0; i < 3; i++) {
+      const t = i / 3;
+      this.blinkTrails.push({
+        id: this.nextEntityId++,
+        owner: caster.team,
+        characterId: caster.characterId,
+        pos: {
+          x: start.x + nx * (t * 4.8),
+          y: 0,
+          z: start.z + nz * (t * 4.8),
+        },
+        movePhase: caster.movePhase + i * 0.8,
+        life: 0,
+        maxLife: 1.5 - i * 0.15,
+      });
+    }
+    const dest = {
+      x: Math.max(-ARENA_HALF_WIDTH + 1.4, Math.min(ARENA_HALF_WIDTH - 1.4, start.x + nx * 6.2)),
+      y: 0,
+      z: Math.max(ARENA_Z_MIN + 1.4, Math.min(ARENA_Z_MAX - 1.4, start.z + nz * 6.2)),
+    };
+    resolveFighterObstacleCollisions(dest, FIGHTER_RADIUS);
+    caster.pos = dest;
+    caster.vel = { x: nx * 5, y: 0, z: nz * 5 };
+    caster.facingX = targetPos.x >= caster.pos.x ? 1 : -1;
+    caster.dodgeTrailTimer = 0.45;
+    caster.rewindInvulnTimer = 0.2;
+    this.spawnBurst(start, 8, 'line');
+    this.spawnBurst(dest, 8, 'spark');
+    this.audio.playDash();
+  }
+
+  private fireOrbitStarProjectile(s: OrbitStarEntity, origin: Vec3): void {
+    const foe = s.owner === 'player' ? this.opponent : this.player;
+    const dx = foe.pos.x - origin.x;
+    const dy = foe.pos.y + 1.25 - origin.y;
+    const dz = foe.pos.z - origin.z;
+    const len = Math.max(1e-4, Math.hypot(dx, dy, dz));
+    const spd = s.kind === 'formation' ? 34.0 : 28.0;
+    const pwr = s.kind === 'formation' ? 11 : 10;
+    this.projectiles.push({
+      id: this.nextEntityId++,
+      owner: s.owner,
+      characterId: 'astralist',
+      pos: { ...origin },
+      prevPos: { ...origin },
+      originPos: { ...origin },
+      vel: { x: (dx / len) * spd, y: (dy / len) * spd, z: (dz / len) * spd },
+      stroke: {
+        points: buildGlyphPoints('blade'),
+        halfWidth: 0.42,
+        halfHeight: 0.42,
+        hitRadius: 0.62,
+        canonicalLength: pwr,
+      },
+      originalPower: pwr,
+      remainingPower: pwr,
+      inkCost: 0,
+      hitRadius: 0.62,
+      speed: spd,
+      damageMultiplier: s.kind === 'formation' ? 0.92 : 0.88,
+      clashPowerMultiplier: 1.0,
+      specialType: 'diamond',
+      skillId: s.kind === 'formation' ? 'celestial_alignment' : 'orbiting_mote',
+      isOrdinary: false,
+      age: 0,
+      maxAge: 3.4,
+      isEcho: true,
+      pierceFreeClashUsed: false,
+      piercesLeft: 0,
+      isExplosive: false,
+      explosiveRadius: 0,
+      isFrost: false,
+      frostDuration: 0,
+      isThunder: false,
+      chainRange: 0,
+      isCataclysm: false,
+      isSeeking: true,
+      seekTurnRate: 1.8,
+      splitPending: false,
+      splitTimer: 0,
+      splitSpread: 0,
+      isStarShot: true,
+      rotationAngle: 0,
+      trail: [{ ...origin }],
+    });
+    this.spawnBurst(origin, 5, 'spark');
+    this.audio.playCast(pwr, true);
+  }
+
+  private resolveProjectileOrbitStarCollisions(): void {
+    for (const p of this.projectiles) {
+      if (p.remainingPower <= 0.1 || p.isHallucination || p.isCataclysm) continue;
+      for (const s of this.orbitStars) {
+        if (s.owner === p.owner || s.hp <= 0 || s.life >= s.maxLife) continue;
+        const owner = s.owner === 'player' ? this.player : this.opponent;
+        const sx = owner.pos.x + Math.cos(s.angle) * s.orbitRadius;
+        const sy = owner.pos.y + s.orbitHeight;
+        const sz = owner.pos.z + Math.sin(s.angle) * s.orbitRadius;
+        if (Math.hypot(p.pos.x - sx, p.pos.z - sz) <= 0.85 + p.hitRadius * 0.5 && Math.abs(p.pos.y - sy) <= 1.55) {
+          const absorb = Math.min(s.hp, p.remainingPower);
+          s.hp = Math.max(0, s.hp - Math.round(absorb));
+          s.hitFlashTimer = 0.2;
+          p.remainingPower = Math.max(0, p.remainingPower - absorb);
+          if (s.kind === 'passive') owner.orbitStarCooldown = 6.5;
+          if (s.owner === 'player') this.progressMetrics.blocks++;
+          this.spawnBurst({ x: sx, y: sy, z: sz }, 8, 'spark');
+          this.spawnFloatingText({ x: sx, y: sy + 0.7, z: sz }, 'ORBIT!', true, 0.86);
+          this.audio.playBlock(false);
+          if (p.remainingPower <= 0.1) break;
+        }
+      }
+    }
+  }
+
+  private updateArenaHazard(dt: number): void {
+    const def = getArenaDef(this.currentArenaId);
+    const hz = def.hazard;
+    if (!hz) {
+      this.activeArenaHazard = null;
+      return;
+    }
+    if (!this.activeArenaHazard) {
+      this.arenaHazardTimer += dt;
+      if (this.arenaHazardTimer >= hz.interval) {
+        this.arenaHazardTimer = 0;
+        this.activeArenaHazard = {
+          telegraphLeft: hz.telegraph,
+          telegraphMax: hz.telegraph,
+          burstTimer: 0.48,
+          detonated: false,
+          spots: hz.spots.map((s) => ({ ...s })),
+          radius: hz.radius,
+          damage: hz.damage,
+        };
+      }
+      return;
+    }
+
+    const cur = this.activeArenaHazard;
+    if (!cur.detonated) {
+      cur.telegraphLeft -= dt;
+      if (cur.telegraphLeft <= 0) {
+        cur.detonated = true;
+        for (const sp of cur.spots) {
+          const origin: Vec3 = { x: sp.x, y: 0.25, z: sp.z };
+          this.spawnBurst(origin, 14, 'vortex');
+          this.spawnBurst(origin, 12, 'drop');
+          this.spawnBurst(origin, 8, 'line');
+          // Apply symmetrically to both fighters (generously avoidable via 2.3s telegraph)
+          for (const f of [this.player, this.opponent]) {
+            const dx = f.pos.x - sp.x;
+            const dz = f.pos.z - sp.z;
+            const d = Math.hypot(dx, dz);
+            if (d <= cur.radius + FIGHTER_RADIUS * 0.5 && f.pos.y < 1.2) {
+              const safeD = Math.max(1e-3, d);
+              this.applyDamage(f, cur.damage, false, 'INK SURGE!', {
+                dirX: dx / safeD,
+                dirZ: dz / safeD,
+                heavy: false,
+                knockbackMult: 1.15,
+              });
+            }
+          }
+        }
+        this.shakeIntensity = Math.max(this.shakeIntensity, 0.28);
+        this.audio.playHeavyImpact();
+      }
+    } else {
+      cur.burstTimer -= dt;
+      if (cur.burstTimer <= 0) {
+        this.activeArenaHazard = null;
+      }
+    }
+  }
+
+  private updateFourHeroSystems(dt: number): void {
+    // 1. Hiraya False Ground (visual floor illusion — never blocks movement!)
+    for (const fg of this.falseGrounds) {
+      fg.life += dt;
+      if (fg.empowered && !fg.triggeredBurst) {
+        const foe = fg.owner === 'player' ? this.opponent : this.player;
+        if (Math.hypot(foe.pos.x - fg.pos.x, foe.pos.z - fg.pos.z) <= fg.radius * 0.85) {
+          fg.triggeredBurst = true;
+          this.spawnBurst(fg.pos, 10, 'vortex');
+        }
+      }
+    }
+    this.falseGrounds = this.falseGrounds.filter((fg) => fg.life < fg.maxLife);
+
+    // 2. Hiraya Dreamscape false attack indicators
+    for (const fi of this.falseIndicators) fi.life += dt;
+    this.falseIndicators = this.falseIndicators.filter((fi) => fi.life < fi.maxLife);
+
+    // 3. Sinag Flash Bursts
+    for (const fb of this.flashBursts) fb.life += dt;
+    this.flashBursts = this.flashBursts.filter((fb) => fb.life < fb.maxLife);
+
+    // 4. Sinag Solar Break wide radiant blast
+    for (const sb of this.solarBreaks) {
+      if (!sb.detonated) {
+        sb.telegraphTimer -= dt;
+        if (sb.telegraphTimer <= 0) {
+          sb.detonated = true;
+          const foe = sb.owner === 'player' ? this.opponent : this.player;
+          const dx = foe.pos.x - sb.pos.x;
+          const dz = foe.pos.z - sb.pos.z;
+          const d = Math.hypot(dx, dz);
+          if (d <= sb.radius + FIGHTER_RADIUS) {
+            const safeD = Math.max(1e-3, d);
+            this.applyDamage(foe, 34, false, 'SOLAR BREAK!', {
+              dirX: dx / safeD,
+              dirZ: dz / safeD,
+              heavy: true,
+              knockbackMult: 1.75,
+            });
+          }
+          for (const p of this.projectiles) {
+            if (p.owner !== sb.owner && !p.isCataclysm && Math.hypot(p.pos.x - sb.pos.x, p.pos.z - sb.pos.z) <= sb.radius) {
+              p.remainingPower = 0;
+              this.spawnBurst(p.pos, 5, 'spark');
+            }
+          }
+          this.flashBursts.push({
+            id: this.nextEntityId++,
+            owner: sb.owner,
+            pos: { ...sb.pos },
+            radius: sb.radius,
+            life: 0,
+            maxLife: 0.55,
+          });
+          this.shakeIntensity = Math.max(this.shakeIntensity, 0.55);
+          this.spawnBurst(sb.pos, 24, 'spark');
+          this.audio.playHeavyImpact();
+        }
+      } else {
+        sb.activeTimer -= dt;
+      }
+    }
+    this.solarBreaks = this.solarBreaks.filter((sb) => !sb.detonated || sb.activeTimer > 0);
+
+    // 5. Bituin Orbit Stars (passive / active / Celestial Formation)
+    for (const os of this.orbitStars) {
+      os.life += dt;
+      if (os.hitFlashTimer > 0) os.hitFlashTimer = Math.max(0, os.hitFlashTimer - dt);
+      os.angle += dt * (os.kind === 'formation' ? 1.8 : 2.9);
+      if (os.launchTimer >= 0) {
+        os.launchTimer -= dt;
+        if (os.launchTimer <= 0 && os.hp > 0) {
+          const owner = os.owner === 'player' ? this.player : this.opponent;
+          const origin: Vec3 = {
+            x: owner.pos.x + Math.cos(os.angle) * os.orbitRadius,
+            y: owner.pos.y + os.orbitHeight,
+            z: owner.pos.z + Math.sin(os.angle) * os.orbitRadius,
+          };
+          this.fireOrbitStarProjectile(os, origin);
+          os.hp = 0;
+        }
+      }
+    }
+    this.orbitStars = this.orbitStars.filter((os) => os.hp > 0 && os.life < os.maxLife);
+
+    // 6. Bituin Starfall marks dropping falling star projectiles sequentially
+    for (const sm of this.starfallMarks) {
+      sm.life += dt;
+      if (!sm.dropped) {
+        sm.delayTimer -= dt;
+        if (sm.delayTimer <= 0) {
+          sm.dropped = true;
+          const sp: Vec3 = { x: sm.pos.x, y: 12.5, z: sm.pos.z };
+          const pwr = 11;
+          this.projectiles.push({
+            id: this.nextEntityId++,
+            owner: sm.owner,
+            characterId: 'astralist',
+            pos: { ...sp },
+            prevPos: { ...sp },
+            originPos: { ...sp },
+            vel: { x: 0, y: -32.0, z: 0 },
+            stroke: { points: buildGlyphPoints('blade'), halfWidth: 0.42, halfHeight: 0.42, hitRadius: 0.72, canonicalLength: pwr },
+            originalPower: pwr,
+            remainingPower: pwr,
+            inkCost: 0,
+            hitRadius: 0.75,
+            speed: 32.0,
+            damageMultiplier: 0.9,
+            clashPowerMultiplier: 0.85,
+            specialType: 'diamond',
+            skillId: 'meteor_arc',
+            isOrdinary: false,
+            age: 0,
+            maxAge: 0.6,
+            isEcho: true,
+            pierceFreeClashUsed: false,
+            piercesLeft: 0,
+            isExplosive: true,
+            explosiveRadius: 2.1,
+            isFrost: false,
+            frostDuration: 0,
+            isThunder: false,
+            chainRange: 0,
+            isCataclysm: false,
+            isSeeking: false,
+            seekTurnRate: 0,
+            splitPending: false,
+            splitTimer: 0,
+            splitSpread: 0,
+            isStarShot: true,
+            rotationAngle: 0,
+            trail: [{ ...sp }],
+          });
+          // Immediate ground splash on impact timing
+          const foe = sm.owner === 'player' ? this.opponent : this.player;
+          if (Math.hypot(foe.pos.x - sm.pos.x, foe.pos.z - sm.pos.z) <= sm.radius + FIGHTER_RADIUS * 0.65 && foe.pos.y < 1.5) {
+            this.applyDamage(foe, 9, false, 'STARFALL!', { knockbackMult: 0.65 });
+          }
+          this.spawnBurst(sm.pos, 10, 'spark');
+          this.audio.playLightImpact();
+        }
+      }
+    }
+    this.starfallMarks = this.starfallMarks.filter((sm) => sm.life < sm.maxLife);
+
+    // 7. Kislap Blink Trail fading silhouettes
+    for (const bt of this.blinkTrails) bt.life += dt;
+    this.blinkTrails = this.blinkTrails.filter((bt) => bt.life < bt.maxLife);
+
+    // 8. Kislap Swap Mark beacons
+    for (const sm of this.swapMarks) {
+      sm.life += dt;
+      sm.spinAngle += dt * 4.2;
+    }
+    this.swapMarks = this.swapMarks.filter((sm) => sm.life < sm.maxLife);
+
+    // 9. Kislap Chaos Circuit moving markers & rapid blinks
+    for (const cm of this.chaosMarkers) {
+      cm.life += dt;
+      cm.orbitAngle += dt * 4.5;
+      cm.pos.x += cm.vel.x * dt;
+      cm.pos.z += cm.vel.y * dt;
+      if (Math.abs(cm.pos.x) >= ARENA_HALF_WIDTH - 2.0) cm.vel.x = -cm.vel.x;
+      if (cm.pos.z <= ARENA_Z_MIN + 2.0 || cm.pos.z >= ARENA_Z_MAX - 2.0) cm.vel.y = -cm.vel.y;
+      cm.pos.x = Math.max(-ARENA_HALF_WIDTH + 2.0, Math.min(ARENA_HALF_WIDTH - 2.0, cm.pos.x));
+      cm.pos.z = Math.max(ARENA_Z_MIN + 2.0, Math.min(ARENA_Z_MAX - 2.0, cm.pos.z));
+    }
+    this.chaosMarkers = this.chaosMarkers.filter((cm) => cm.life < cm.maxLife);
+
+    for (const f of [this.player, this.opponent]) {
+      if (f.chaosCircuitTimer > 0) {
+        f.chaosCircuitTimer = Math.max(0, f.chaosCircuitTimer - dt);
+        f.chaosCircuitStepTimer -= dt;
+        if (f.chaosCircuitStepTimer <= 0 && f.chaosCircuitHopsLeft > 0) {
+          const markers = this.chaosMarkers.filter((m) => m.owner === f.team);
+          if (markers.length > 0) {
+            const pick = markers[f.chaosCircuitHopsLeft % markers.length];
+            this.spawnBurst(f.pos, 8, 'line');
+            f.pos = { x: pick.pos.x, y: 0, z: pick.pos.z };
+            resolveFighterObstacleCollisions(f.pos, FIGHTER_RADIUS);
+            f.rewindInvulnTimer = 0.22;
+            f.dodgeTrailTimer = 0.3;
+            f.chaosCircuitHopsLeft--;
+            f.chaosCircuitStepTimer = 0.36;
+            const foe = f.team === 'player' ? this.opponent : this.player;
+            const dx = foe.pos.x - f.pos.x;
+            const dz = foe.pos.z - f.pos.z;
+            const dLen = Math.max(1e-4, Math.hypot(dx, dz));
+            const sp: Vec3 = { x: f.pos.x + (dx / dLen) * 1.1, y: 1.35, z: f.pos.z + (dz / dLen) * 1.1 };
+            this.projectiles.push({
+              id: this.nextEntityId++,
+              owner: f.team,
+              characterId: 'trickster',
+              pos: { ...sp },
+              prevPos: { ...sp },
+              originPos: { ...sp },
+              vel: { x: (dx / dLen) * 32, y: 0, z: (dz / dLen) * 32 },
+              stroke: { points: buildGlyphPoints('blade'), halfWidth: 0.36, halfHeight: 0.36, hitRadius: 0.62, canonicalLength: 10 },
+              originalPower: 10,
+              remainingPower: 10,
+              inkCost: 0,
+              hitRadius: 0.62,
+              speed: 32,
+              damageMultiplier: 0.9,
+              clashPowerMultiplier: 0.95,
+              specialType: 'zslash',
+              skillId: 'wildcard',
+              isOrdinary: false,
+              age: 0,
+              maxAge: 2.8,
+              isEcho: true,
+              pierceFreeClashUsed: false,
+              piercesLeft: 0,
+              isExplosive: false,
+              explosiveRadius: 0,
+              isFrost: false,
+              frostDuration: 0,
+              isThunder: false,
+              chainRange: 0,
+              isCataclysm: false,
+              isSeeking: false,
+              seekTurnRate: 0,
+              splitPending: false,
+              splitTimer: 0,
+              splitSpread: 0,
+              zigzagTurnsLeft: 1,
+              zigzagTimer: 0.16,
+              zigzagDir: f.chaosCircuitHopsLeft % 2 === 0 ? 1 : -1,
+              rotationAngle: 0,
+              trail: [{ ...sp }],
+            });
+            this.spawnBurst(f.pos, 9, 'spark');
+            this.audio.playDash();
+          }
+        }
+      }
+    }
   }
 
   public getHudSnapshot(): HudSnapshot {
@@ -6636,8 +8498,10 @@ export class GameEngine {
             slot: sk.slot,
             shortName: varDef.shortName,
             name: varDef.name,
-            patternLabel: sk.patternLabel,
-            patternSvgPath: sk.patternSvgPath,
+            pattern: varDef.pattern,
+            patternHint: varDef.patternHint,
+            patternLabel: varDef.patternLabel,
+            patternSvgPath: varDef.patternSvgPath,
             minInk: this.getFighterSkillInkCost(this.player, varDef.minInk),
             cooldown: this.player.skillCooldowns[sk.slot],
             cooldownMax: varDef.cooldown * this.getFighterCooldownMult(this.player),

@@ -4,7 +4,6 @@
  */
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Minimize2, Play, Volume2, VolumeX } from 'lucide-react';
 import { ArenaSelectScreen } from './components/ArenaSelectScreen';
 import { AudioSettingsModal } from './components/AudioSettingsModal';
 import { BattlefieldHUD } from './components/BattlefieldHUD';
@@ -76,7 +75,6 @@ function buildAiLoadout(cid: CharacterId, diff: Difficulty): CharacterLoadout {
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  const appRootRef = useRef<HTMLDivElement | null>(null);
   const engineRef = useRef<GameEngine | null>(null);
   const keysHeldRef = useRef<Set<string>>(new Set());
   const joystickMoveRef = useRef<{ x: number; z: number }>({ x: 0, z: 0 });
@@ -110,227 +108,62 @@ export default function App() {
   progressionRef.current = progression;
   const [rewardSummary, setRewardSummary] = useState<MatchRewardSummary | null>(null);
   const [isPortrait, setIsPortrait] = useState(false);
-  const [nativeFullscreen, setNativeFullscreen] = useState(false);
-  const [pseudoFullscreen, setPseudoFullscreen] = useState(false);
-  const isFullscreen = nativeFullscreen || pseudoFullscreen;
-  const [copiedLink, setCopiedLink] = useState(false);
-  const [fullscreenNotice, setFullscreenNotice] = useState<{
-    message: string;
-    showOpenTab?: boolean;
-  } | null>(null);
-  const noticeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  const showNotice = useCallback((message: string, showOpenTab = false) => {
-    setFullscreenNotice({ message, showOpenTab });
-    if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
-    noticeTimerRef.current = setTimeout(() => setFullscreenNotice(null), 6500);
-  }, []);
-
-  const tryLockLandscape = useCallback(() => {
-    try {
-      const orient = screen.orientation as ScreenOrientation & {
-        lock?: (o: string) => Promise<void>;
-      };
-      orient?.lock?.('landscape').catch(() => {});
-    } catch {
-      // Orientation lock unsupported
-    }
-  }, []);
-
-  const getNativeFullscreenElement = (): Element | null => {
-    const doc = document as Document & {
-      webkitFullscreenElement?: Element | null;
-      webkitCurrentFullScreenElement?: Element | null;
-      mozFullScreenElement?: Element | null;
-      msFullscreenElement?: Element | null;
-    };
-    return (
-      doc.fullscreenElement ||
-      doc.webkitFullscreenElement ||
-      doc.webkitCurrentFullScreenElement ||
-      doc.mozFullScreenElement ||
-      doc.msFullscreenElement ||
-      null
-    );
-  };
-
-  const activatePreviewFullscreen = useCallback(
-    (err?: unknown) => {
-      setPseudoFullscreen(true);
-      let inIframe = false;
-      try {
-        inIframe = window.self !== window.top;
-      } catch {
-        inIframe = true;
-      }
-      const errMsg = err instanceof Error ? err.message : '';
-      const isIOS =
-        /iPad|iPhone|iPod/.test(navigator.userAgent) ||
-        (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-
-      if (inIframe || /permissions policy|disallowed/i.test(errMsg)) {
-        showNotice(
-          'Expanded preview active. Open in a new tab for native browser fullscreen.',
-          true
-        );
-      } else if (isIOS) {
-        showNotice('Expanded preview active — tap Share > Add to Home Screen for full screen.');
-      } else {
-        showNotice('Expanded preview active (native fullscreen blocked by this browser).');
-      }
-    },
-    [showNotice]
-  );
+  const [isFullscreen, setIsFullscreen] = useState(false);
 
   const toggleFullscreen = useCallback(() => {
     const doc = document as Document & {
-      fullscreenEnabled?: boolean;
-      webkitFullscreenEnabled?: boolean;
-      mozFullScreenEnabled?: boolean;
-      msFullscreenEnabled?: boolean;
+      webkitFullscreenElement?: Element | null;
       webkitExitFullscreen?: () => Promise<void> | void;
-      webkitCancelFullScreen?: () => Promise<void> | void;
-      mozCancelFullScreen?: () => Promise<void> | void;
-      msExitFullscreen?: () => Promise<void> | void;
     };
-
-    const current = getNativeFullscreenElement();
-    if (current) {
-      try {
-        if (doc.exitFullscreen) {
-          doc.exitFullscreen().catch(() => {});
-        } else if (doc.webkitExitFullscreen) {
-          doc.webkitExitFullscreen();
-        } else if (doc.webkitCancelFullScreen) {
-          doc.webkitCancelFullScreen();
-        } else if (doc.mozCancelFullScreen) {
-          doc.mozCancelFullScreen();
-        } else if (doc.msExitFullscreen) {
-          doc.msExitFullscreen();
-        }
-      } catch {
-        // Ignore exit errors
-      }
-      setPseudoFullscreen(false);
-      return;
-    }
-
-    if (pseudoFullscreen) {
-      setPseudoFullscreen(false);
-      setFullscreenNotice(null);
-      return;
-    }
-
-    const enabled =
-      doc.fullscreenEnabled !== false &&
-      doc.webkitFullscreenEnabled !== false &&
-      doc.mozFullScreenEnabled !== false &&
-      doc.msFullscreenEnabled !== false;
-
     const root = document.documentElement as HTMLElement & {
       webkitRequestFullscreen?: () => Promise<void> | void;
-      webkitRequestFullScreen?: () => Promise<void> | void;
-      mozRequestFullScreen?: () => Promise<void> | void;
-      msRequestFullscreen?: () => Promise<void> | void;
     };
-
-    const requestFn =
-      root.requestFullscreen?.bind(root) ||
-      root.webkitRequestFullscreen?.bind(root) ||
-      root.webkitRequestFullScreen?.bind(root) ||
-      root.mozRequestFullScreen?.bind(root) ||
-      root.msRequestFullscreen?.bind(root);
-
-    if (!requestFn || !enabled) {
-      activatePreviewFullscreen();
+    const current = doc.fullscreenElement || doc.webkitFullscreenElement || null;
+    if (current) {
+      if (doc.exitFullscreen) {
+        doc.exitFullscreen().catch(() => {});
+      } else if (doc.webkitExitFullscreen) {
+        doc.webkitExitFullscreen();
+      }
       return;
     }
-
-    try {
-      // Call synchronously with zero options first so browser transient activation never expires
-      const result = requestFn();
-      if (result && typeof (result as Promise<void>).then === 'function') {
-        (result as Promise<void>)
-          .then(() => {
-            setNativeFullscreen(true);
-            setPseudoFullscreen(false);
-            tryLockLandscape();
-          })
-          .catch((err) => {
-            // One fallback attempt on the root app div (some older WebViews prefer non-html element)
-            const divEl = appRootRef.current as (HTMLDivElement & {
-              webkitRequestFullscreen?: () => Promise<void> | void;
-            }) | null;
-            if (divEl?.requestFullscreen && divEl !== root) {
+    const req = root.requestFullscreen?.bind(root) || root.webkitRequestFullscreen?.bind(root);
+    if (req) {
+      try {
+        const res = req();
+        if (res && typeof (res as Promise<void>).then === 'function') {
+          (res as Promise<void>)
+            .then(() => {
               try {
-                const retry = divEl.requestFullscreen();
-                if (retry && typeof retry.then === 'function') {
-                  retry
-                    .then(() => {
-                      setNativeFullscreen(true);
-                      setPseudoFullscreen(false);
-                      tryLockLandscape();
-                    })
-                    .catch((retryErr) => activatePreviewFullscreen(retryErr));
-                  return;
-                }
+                const orient = screen.orientation as ScreenOrientation & {
+                  lock?: (o: string) => Promise<void>;
+                };
+                orient?.lock?.('landscape').catch(() => {});
               } catch {
-                // Fall through to expanded preview mode
+                // Orientation lock unsupported
               }
-            }
-            activatePreviewFullscreen(err);
-          });
-      } else {
-        setTimeout(() => {
-          if (getNativeFullscreenElement()) {
-            setNativeFullscreen(true);
-            setPseudoFullscreen(false);
-            tryLockLandscape();
-          } else {
-            activatePreviewFullscreen();
-          }
-        }, 120);
+            })
+            .catch(() => {});
+        }
+      } catch {
+        // Fullscreen blocked
       }
-    } catch (err) {
-      activatePreviewFullscreen(err);
     }
-  }, [activatePreviewFullscreen, pseudoFullscreen, tryLockLandscape]);
+  }, []);
 
   useEffect(() => {
     const sync = () => {
-      const hasNative = Boolean(getNativeFullscreenElement());
-      setNativeFullscreen(hasNative);
-      if (hasNative) setPseudoFullscreen(false);
-    };
-    const onFsError = () => {
-      setNativeFullscreen(false);
-      activatePreviewFullscreen();
+      const doc = document as Document & { webkitFullscreenElement?: Element | null };
+      setIsFullscreen(Boolean(doc.fullscreenElement || doc.webkitFullscreenElement));
     };
     sync();
     document.addEventListener('fullscreenchange', sync);
     document.addEventListener('webkitfullscreenchange', sync);
-    document.addEventListener('mozfullscreenchange', sync);
-    document.addEventListener('MSFullscreenChange', sync);
-    document.addEventListener('fullscreenerror', onFsError);
-    document.addEventListener('webkitfullscreenerror', onFsError);
     return () => {
       document.removeEventListener('fullscreenchange', sync);
       document.removeEventListener('webkitfullscreenchange', sync);
-      document.removeEventListener('mozfullscreenchange', sync);
-      document.removeEventListener('MSFullscreenChange', sync);
-      document.removeEventListener('fullscreenerror', onFsError);
-      document.removeEventListener('webkitfullscreenerror', onFsError);
-      if (noticeTimerRef.current) clearTimeout(noticeTimerRef.current);
     };
-  }, [activatePreviewFullscreen]);
-
-  // Trigger resize so canvas cleanly re-fits when entering/exiting fullscreen preview
-  useEffect(() => {
-    const raf = requestAnimationFrame(() => {
-      window.dispatchEvent(new Event('resize'));
-    });
-    return () => cancelAnimationFrame(raf);
-  }, [isFullscreen]);
+  }, []);
 
   const [hud, setHud] = useState<HudSnapshot>(() => {
     const tmp = new GameEngine();
@@ -495,12 +328,6 @@ export default function App() {
       const engine = engineRef.current;
       if (!engine) return;
 
-      if (e.code === 'KeyF' && !e.repeat) {
-        e.preventDefault();
-        toggleFullscreen();
-        return;
-      }
-
       if (e.code === 'Escape') {
         if (cancelDrawingRef.current?.()) {
           return;
@@ -513,9 +340,6 @@ export default function App() {
           setShowArenaSelect(false);
         } else if (showTournament && engine.phase === 'TITLE') {
           setShowTournament(false);
-        } else if (pseudoFullscreen) {
-          setPseudoFullscreen(false);
-          setFullscreenNotice(null);
         } else if (menuView !== 'home' && engine.phase === 'TITLE') {
           setMenuView('home');
         } else {
@@ -598,7 +422,6 @@ export default function App() {
     difficulty,
     menuView,
     mode,
-    pseudoFullscreen,
     selectedArena,
     selectedChar,
     showArenaSelect,
@@ -606,7 +429,6 @@ export default function App() {
     showGuide,
     showTournament,
     syncPlayerMove,
-    toggleFullscreen,
   ]);
 
   const handleEquip = useCallback(
@@ -777,17 +599,10 @@ export default function App() {
     skill3: hud.player.skills[2]?.cooldown ?? 0,
   };
 
-  const titlePreviewExpanded = isTitle && isFullscreen && menuView === 'home';
-
   return (
-    <div
-      ref={appRootRef}
-      className={`${
-        pseudoFullscreen ? 'fixed inset-0 z-[80]' : 'relative'
-      } w-screen h-[100dvh] flex flex-row overflow-hidden bg-white text-black select-none touch-none`}
-    >
-      {/* LEFT 2/3 (or 100% during fullscreen title preview): 3D-style fighting battlefield */}
-      <div className={`relative h-full bg-white overflow-hidden ${titlePreviewExpanded ? 'w-full' : 'w-2/3'}`}>
+    <div className="relative w-screen h-[100dvh] flex flex-row overflow-hidden bg-white text-black select-none touch-none">
+      {/* LEFT 2/3: 3D-style fighting battlefield */}
+      <div className="relative w-2/3 h-full bg-white overflow-hidden">
         <canvas ref={canvasRef} className="w-full h-full block" />
 
         {/* Playing HUD overlays */}
@@ -825,53 +640,6 @@ export default function App() {
           </div>
         )}
 
-        {/* Floating compact controls when Title Screen is in fullscreen preview */}
-        {titlePreviewExpanded && (
-          <div className="pointer-events-auto absolute top-3 right-3 z-20 flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => {
-                engineRef.current?.audio.playButtonClick();
-                setMenuView('choose_character');
-              }}
-              className="ink-btn-solid px-3 py-1.5 font-display text-xs tracking-wider flex items-center gap-1.5 cursor-pointer"
-              style={{ boxShadow: '2px 2px 0px #000000' }}
-            >
-              <Play className="w-3.5 h-3.5 fill-current" />
-              <span>PLAY</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                engineRef.current?.audio.playButtonClick();
-                setShowAudioSettings(true);
-              }}
-              aria-label="Audio settings"
-              className="ink-btn w-8 h-8 flex items-center justify-center cursor-pointer"
-              style={{ boxShadow: '2px 2px 0px #000000' }}
-            >
-              {audioSettings.muted ? (
-                <VolumeX className="w-3.5 h-3.5 stroke-[2.5]" />
-              ) : (
-                <Volume2 className="w-3.5 h-3.5 stroke-[2.5]" />
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                toggleFullscreen();
-                engineRef.current?.audio.playButtonClick();
-              }}
-              aria-label="Exit fullscreen"
-              className="ink-btn px-2.5 h-8 flex items-center gap-1 text-[11px] font-bold cursor-pointer"
-              style={{ boxShadow: '2px 2px 0px #000000' }}
-            >
-              <Minimize2 className="w-3.5 h-3.5 stroke-[2.5]" />
-              <span>Exit</span>
-            </button>
-          </div>
-        )}
-
         {/* Bottom-left Virtual Joystick (independent multi-touch pointerId) */}
         {isPlaying && (
           <div className="pointer-events-auto absolute bottom-3 left-3 sm:bottom-4 sm:left-4 z-10">
@@ -893,7 +661,6 @@ export default function App() {
       </div>
 
       {/* RIGHT 1/3: Title Menu OR Drawing Canvas & Controls */}
-      {!titlePreviewExpanded && (
       <div className="w-1/3 h-full bg-white overflow-hidden flex flex-col">
         {isTitle ? (
           <TitleScreen
@@ -1103,7 +870,6 @@ export default function App() {
           </div>
         )}
       </div>
-      )}
 
       {/* Overlays */}
       {hud.phase === 'PAUSED' && (
@@ -1257,47 +1023,6 @@ export default function App() {
             setShowGuide(false);
           }}
         />
-      )}
-      {fullscreenNotice && (
-        <div
-          className="pointer-events-auto fixed bottom-3 left-1/2 -translate-x-1/2 z-[90] max-w-[94vw] bg-white text-black border-2 border-black px-3 py-2 flex items-center gap-2 text-[11px] font-bold"
-          style={{ boxShadow: '3px 3px 0px #000000' }}
-        >
-          <span className="leading-snug">{fullscreenNotice.message}</span>
-          {fullscreenNotice.showOpenTab && (
-            <>
-              <a
-                href={typeof window !== 'undefined' ? window.location.href : '#'}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="ink-btn-solid shrink-0 px-2 py-1 text-[10px] font-mono-num uppercase tracking-wider whitespace-nowrap"
-              >
-                Open Tab
-              </a>
-              <button
-                type="button"
-                onClick={() => {
-                  if (typeof window === 'undefined') return;
-                  navigator.clipboard?.writeText(window.location.href).then(() => {
-                    setCopiedLink(true);
-                    setTimeout(() => setCopiedLink(false), 1800);
-                  }).catch(() => {});
-                }}
-                className="ink-btn shrink-0 px-2 py-1 text-[10px] font-mono-num uppercase tracking-wider whitespace-nowrap cursor-pointer"
-              >
-                {copiedLink ? 'Copied' : 'Copy Link'}
-              </button>
-            </>
-          )}
-          <button
-            type="button"
-            onClick={() => setFullscreenNotice(null)}
-            aria-label="Dismiss fullscreen notice"
-            className="ink-btn shrink-0 px-1.5 py-0.5 text-[10px] font-mono-num cursor-pointer"
-          >
-            OK
-          </button>
-        </div>
       )}
       {isPortrait && <PortraitGuard />}
     </div>

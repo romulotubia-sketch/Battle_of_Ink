@@ -17,6 +17,14 @@ import {
 } from './characters';
 import { ArenaId, cloneArenaObstacles, getArenaDef } from './arenas';
 import {
+  BossDifficulty,
+  BossHazardEntity,
+  BossId,
+  BossRuntimeState,
+  createBossRuntimeState,
+  getBossDef,
+} from './bosses';
+import {
   ARENA_OBSTACLES,
   getGroundHeightAt,
   resetObstacles,
@@ -430,6 +438,7 @@ export class GameEngine {
     radius: number;
     damage: number;
   } | null = null;
+  public activeBoss: BossRuntimeState | null = null;
   public matchTime = 0;
   public lastEvent = '';
 
@@ -546,6 +555,7 @@ export class GameEngine {
     this.player = createFighter('player', this.playerCharacter, this.playerLoadout);
     this.opponent = createFighter('opponent', this.opponentCharacter, this.opponentLoadout);
     resetObstacles();
+    this.activeBoss = null;
     this.arenaHazardTimer = 0;
     this.activeArenaHazard = null;
     this.projectiles = [];
@@ -631,6 +641,52 @@ export class GameEngine {
     this.emitHud();
   }
 
+  public startBossMatch(
+    playerChar: CharacterId,
+    bossId: BossId,
+    bossDifficulty: BossDifficulty,
+    playerLoadout?: CharacterLoadout
+  ): void {
+    if (this.phase === 'COUNTDOWN') return;
+    const def = getBossDef(bossId);
+    // Delegate arena, countdown, entity cleanup, and player spawn to startMatch
+    this.startMatch(
+      playerChar,
+      bossId === 'hollow_titan' ? 'guardian' : bossId === 'ink_wraith' ? 'illusionist' : 'artificer',
+      bossDifficulty === 'nightmare' ? 'hard' : bossDifficulty === 'hard' ? 'normal' : 'easy',
+      playerLoadout,
+      undefined,
+      def.arenaId
+    );
+    const tune = def.tuning[bossDifficulty];
+    this.opponent.pos = { x: 0, y: 0, z: 36.5 };
+    this.opponent.maxHp = tune.hp;
+    this.opponent.hp = tune.hp;
+    this.opponent.vel = { x: 0, y: 0, z: 0 };
+    this.activeBoss = createBossRuntimeState(
+      bossId,
+      bossDifficulty,
+      () => this.nextEntityId++,
+      this.opponent.pos
+    );
+    // Re-orient camera toward the boss spawn
+    const toOx = this.opponent.pos.x - this.player.pos.x;
+    const toOz = this.opponent.pos.z - this.player.pos.z;
+    this.camYaw = Math.atan2(toOx, toOz);
+    this.camPos = {
+      x: this.player.pos.x - Math.sin(this.camYaw) * 10.6,
+      y: 6.4,
+      z: this.player.pos.z - Math.cos(this.camYaw) * 10.6,
+    };
+    this.camTarget = {
+      x: this.player.pos.x + toOx * 0.65,
+      y: 1.85,
+      z: this.player.pos.z + toOz * 0.65,
+    };
+    this.audio.playBossWarning();
+    this.emitHud();
+  }
+
   public togglePause(): void {
     if (this.phase === 'PLAYING' || this.phase === 'COUNTDOWN') {
       this.pausedFromPhase = this.phase;
@@ -686,6 +742,7 @@ export class GameEngine {
     this.player = createFighter('player', this.playerCharacter, this.playerLoadout);
     this.opponent = createFighter('opponent', this.opponentCharacter, this.opponentLoadout);
     resetObstacles();
+    this.activeBoss = null;
     this.arenaHazardTimer = 0;
     this.activeArenaHazard = null;
     this.playerDamageFlashTimer = 0;
@@ -3799,25 +3856,29 @@ export class GameEngine {
       this.ai.observePlayerDash(this.playerInput.moveX);
     }
 
-    const aiInput = this.ai.update(
-      dt,
-      this.opponent,
-      this.player,
-      this.projectiles,
-      this.barriers,
-      this.decoys,
-      (p, targetPos) => {
-        this.clearDrawingPreview('opponent', false);
-        this.opponent.drawReleaseTimer = 0.24;
-        this.opponent.drawCancelTimer = 0;
-        this.launchDrawing('opponent', p, targetPos);
-      },
-      () => this.executeUltimate('opponent'),
-      this.mirageCurtains.some((mc) => mc.owner === 'player') ? null : this.playerDrawingPreview,
-      (pts, cw, ch, prog) => this.setDrawingPreview('opponent', pts, cw, ch, prog),
-      () => this.clearDrawingPreview('opponent', true)
-    );
-    this.updateFighter(this.opponent, aiInput, dt);
+    if (this.activeBoss) {
+      this.updateBossEncounter(dt);
+    } else {
+      const aiInput = this.ai.update(
+        dt,
+        this.opponent,
+        this.player,
+        this.projectiles,
+        this.barriers,
+        this.decoys,
+        (p, targetPos) => {
+          this.clearDrawingPreview('opponent', false);
+          this.opponent.drawReleaseTimer = 0.24;
+          this.opponent.drawCancelTimer = 0;
+          this.launchDrawing('opponent', p, targetPos);
+        },
+        () => this.executeUltimate('opponent'),
+        this.mirageCurtains.some((mc) => mc.owner === 'player') ? null : this.playerDrawingPreview,
+        (pts, cw, ch, prog) => this.setDrawingPreview('opponent', pts, cw, ch, prog),
+        () => this.clearDrawingPreview('opponent', true)
+      );
+      this.updateFighter(this.opponent, aiInput, dt);
+    }
 
     // Clear player's floating preview smoothly if they become attack-locked (e.g. during Shadow Dash)
     if (this.player.attackLockTimer > 0 && this.playerDrawingPreview) {
@@ -3918,6 +3979,9 @@ export class GameEngine {
     this.resolveDecoyMarkerHits();
     this.resolveMechanismHits();
     this.resolveDecoyHits();
+    if (this.activeBoss) {
+      this.resolveBossEntityHits();
+    }
     this.resolveFighterHits();
 
     this.projectiles = this.projectiles.filter(
@@ -7281,9 +7345,35 @@ export class GameEngine {
       mult *= 0.82;
     }
 
+    let bossDmgTag = label;
+    if (target.team === 'opponent' && this.activeBoss) {
+      const b = this.activeBoss;
+      // Only real visible boss takes damage
+      if (b.vanished) return;
+      if (b.bossId === 'hollow_titan') {
+        if (b.weakPointExposed) {
+          mult *= 1.45;
+          bossDmgTag = bossDmgTag || 'WEAK POINT!';
+        } else if (b.armorActive) {
+          mult *= 0.4;
+          bossDmgTag = bossDmgTag || 'ARMORED';
+        }
+      } else if (b.bossId === 'iron_devourer' && b.staggerTimer > 0) {
+        mult *= 1.35;
+        bossDmgTag = bossDmgTag || 'EXPOSED!';
+      }
+      // Keep boss slightly tankier vs passive knockback so it feels weighty
+      label = bossDmgTag;
+    }
+
     const finalDmg = Math.max(1, Math.round(amount * mult));
     target.hp = Math.max(0, target.hp - finalDmg);
     target.hitFlashTimer = 0.22;
+    if (target.team === 'opponent' && this.activeBoss) {
+      this.activeBoss.hp = target.hp;
+      this.activeBoss.hitFlashTimer = 0.18;
+      this.checkBossPhaseTransition();
+    }
     // Bayani Resolve passive triggers upon taking a hit
     if (target.characterId === 'vanguard') {
       target.resolveTimer = 4.0;
@@ -7329,6 +7419,9 @@ export class GameEngine {
       impulse *= kbMult;
       if (target.anchorTimer > 0) impulse *= 0.38;
       if (target.knockbackImmunityTimer > 0) impulse *= 0.35;
+      if (target.team === 'opponent' && this.activeBoss) {
+        impulse *= this.activeBoss.bossId === 'hollow_titan' ? 0.12 : 0.28;
+      }
 
       target.knockbackVel.x += dx * impulse;
       target.knockbackVel.y += dz * impulse;
@@ -7439,9 +7532,13 @@ export class GameEngine {
     for (const p of this.projectiles) {
       if (p.remainingPower <= 0.1) continue;
       const target = p.owner === 'player' ? this.opponent : this.player;
+      if (target.team === 'opponent' && this.activeBoss?.vanished) continue;
+      const bossExtraR = target.team === 'opponent' && this.activeBoss
+        ? getBossDef(this.activeBoss.bossId).radius - FIGHTER_RADIUS
+        : 0;
       const bodyCenter: Vec3 = { x: target.pos.x, y: target.pos.y + 1.22, z: target.pos.z };
-      const horizHitDist = p.hitRadius * 0.68 + FIGHTER_RADIUS;
-      const vertHitDist = p.hitRadius * 0.64 + 0.95;
+      const horizHitDist = p.hitRadius * 0.68 + FIGHTER_RADIUS + Math.max(0, bossExtraR);
+      const vertHitDist = p.hitRadius * 0.64 + 0.95 + Math.max(0, bossExtraR * 0.55);
 
       let hit = false;
       let hitPoint: Vec3 = bodyCenter;
@@ -8468,9 +8565,1026 @@ export class GameEngine {
     }
   }
 
+  private spawnBossProjectile(
+    origin: Vec3,
+    dirX: number,
+    dirZ: number,
+    speed: number,
+    power: number,
+    radius: number,
+    shape: 'box' | 'diamond' | 'circle' | 'triangle',
+    opts?: {
+      seeking?: boolean;
+      seekRate?: number;
+      wandering?: boolean;
+      maxAge?: number;
+      yVel?: number;
+    }
+  ): void {
+    const b = this.activeBoss;
+    if (!b) return;
+    const len = Math.max(1e-4, Math.hypot(dirX, dirZ));
+    const ux = dirX / len;
+    const uz = dirZ / len;
+    // Scale down damage slightly if Iron Devourer has destroyed weapon pods
+    let dmgMult = 1.0;
+    if (b.bossId === 'iron_devourer') {
+      const deadPods = b.components.filter((c) => c.destroyed).length;
+      if (deadPods === 1) dmgMult = 0.78;
+      else if (deadPods >= 2) dmgMult = 0.58;
+    }
+    if (b.difficulty === 'hard') dmgMult *= 1.08;
+    else if (b.difficulty === 'nightmare') dmgMult *= 1.18;
+
+    const r = radius;
+    const pts =
+      shape === 'diamond'
+        ? [
+            { x: 0, y: r },
+            { x: r * 0.8, y: 0 },
+            { x: 0, y: -r },
+            { x: -r * 0.8, y: 0 },
+            { x: 0, y: r },
+          ]
+        : shape === 'triangle'
+        ? [
+            { x: 0, y: r },
+            { x: r * 0.85, y: -r * 0.7 },
+            { x: -r * 0.85, y: -r * 0.7 },
+            { x: 0, y: r },
+          ]
+        : shape === 'circle'
+        ? Array.from({ length: 12 }, (_, i) => {
+            const a = (i / 11) * Math.PI * 2;
+            return { x: Math.cos(a) * r, y: Math.sin(a) * r };
+          })
+        : [
+            { x: -r * 0.85, y: -r * 0.65 },
+            { x: r * 0.85, y: -r * 0.65 },
+            { x: r * 0.85, y: r * 0.65 },
+            { x: -r * 0.85, y: r * 0.65 },
+            { x: -r * 0.85, y: -r * 0.65 },
+          ];
+
+    this.projectiles.push({
+      id: this.nextEntityId++,
+      owner: 'opponent',
+      characterId: this.opponent.characterId,
+      pos: { ...origin },
+      prevPos: { ...origin },
+      originPos: { ...origin },
+      vel: { x: ux * speed, y: opts?.yVel ?? 0, z: uz * speed },
+      stroke: {
+        points: pts,
+        halfWidth: r,
+        halfHeight: r,
+        hitRadius: r,
+        canonicalLength: power,
+      },
+      originalPower: power,
+      remainingPower: power,
+      inkCost: 0,
+      hitRadius: Math.max(0.58, r * 1.05),
+      speed,
+      damageMultiplier: dmgMult,
+      clashPowerMultiplier: b.bossId === 'hollow_titan' ? 1.15 : 0.95,
+      specialType: shape === 'box' ? 'box' : shape === 'diamond' ? 'diamond' : shape === 'triangle' ? 'triangle' : 'circle',
+      skillId: null,
+      isOrdinary: false,
+      age: 0,
+      maxAge: opts?.maxAge ?? 3.8,
+      isEcho: false,
+      pierceFreeClashUsed: false,
+      piercesLeft: 0,
+      isExplosive: b.bossId === 'hollow_titan' && power >= 15,
+      explosiveRadius: 2.3,
+      isFrost: false,
+      frostDuration: 0,
+      isThunder: false,
+      chainRange: 0,
+      isCataclysm: false,
+      isSeeking: Boolean(opts?.seeking),
+      seekTurnRate: opts?.seekRate ?? 1.5,
+      wanderingTurnLeft: opts?.wandering ? 1 : 0,
+      wanderingTurnTimer: opts?.wandering ? 0.42 : 0,
+      splitPending: false,
+      splitTimer: 0,
+      splitSpread: 0,
+      rotationAngle: 0,
+      trail: [{ ...origin }],
+    });
+  }
+
+  private setBossCallout(text: string, duration = 1.6): void {
+    if (!this.activeBoss) return;
+    this.activeBoss.calloutText = text;
+    this.activeBoss.calloutTimer = duration;
+  }
+
+  private checkBossPhaseTransition(): void {
+    const b = this.activeBoss;
+    if (!b) return;
+    const def = getBossDef(b.bossId);
+    const [p2Ratio, p3Ratio] = def.tuning[b.difficulty].phaseThresholds;
+    const hpRatio = b.hp / Math.max(1, b.maxHp);
+    const targetPhase: 1 | 2 | 3 = hpRatio <= p3Ratio ? 3 : hpRatio <= p2Ratio ? 2 : 1;
+    if (targetPhase > b.phase) {
+      b.phase = targetPhase;
+      b.phaseBannerTimer = 2.1;
+      b.action = 'idle';
+      b.actionCooldown = 0.6;
+      b.staggerTimer = 0;
+      if (b.bossId === 'hollow_titan') {
+        b.armorActive = true;
+        b.armorTimer = 5.5;
+        b.weakPointExposed = false;
+      } else if (b.bossId === 'iron_devourer') {
+        // Restore destroyed pods on Phase transition so player can break them again for bonus stagger
+        for (const c of b.components) {
+          c.destroyed = false;
+          c.hp = c.maxHp;
+          c.hitFlashTimer = 0.35;
+        }
+      }
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.42);
+      this.hitstopTimer = Math.max(this.hitstopTimer, 0.08);
+      this.spawnBurst({ x: this.opponent.pos.x, y: 1.8, z: this.opponent.pos.z }, 22, 'spark');
+      this.spawnBurst({ x: this.opponent.pos.x, y: 1.4, z: this.opponent.pos.z }, 16, 'vortex');
+      this.spawnFloatingText(
+        { x: this.opponent.pos.x, y: 3.4, z: this.opponent.pos.z },
+        `PHASE ${targetPhase}!`,
+        true,
+        1.55
+      );
+      this.setBossCallout(`PHASE ${targetPhase}`, 2.1);
+      this.audio.playBossPhase();
+      this.emitHud();
+    }
+  }
+
+  private moveBossToward(tx: number, tz: number, speed: number, dt: number): void {
+    const dx = tx - this.opponent.pos.x;
+    const dz = tz - this.opponent.pos.z;
+    const d = Math.hypot(dx, dz);
+    if (d > 0.2) {
+      this.opponent.vel.x = (dx / d) * speed;
+      this.opponent.vel.z = (dz / d) * speed;
+      this.opponent.pos.x += this.opponent.vel.x * dt;
+      this.opponent.pos.z += this.opponent.vel.z * dt;
+      this.opponent.facingX = dx / d;
+    } else {
+      this.opponent.vel.x *= 0.8;
+      this.opponent.vel.z *= 0.8;
+    }
+    const def = this.activeBoss ? getBossDef(this.activeBoss.bossId) : null;
+    const rad = def ? def.radius * 0.72 : FIGHTER_RADIUS;
+    this.opponent.pos.x = Math.max(-ARENA_HALF_WIDTH + rad + 0.6, Math.min(ARENA_HALF_WIDTH - rad - 0.6, this.opponent.pos.x));
+    this.opponent.pos.z = Math.max(ARENA_Z_MIN + rad + 0.6, Math.min(ARENA_Z_MAX - rad - 0.6, this.opponent.pos.z));
+    resolveFighterObstacleCollisions(this.opponent.pos, rad);
+  }
+
+  private updateBossEncounter(dt: number): void {
+    const b = this.activeBoss;
+    if (!b) return;
+    const def = getBossDef(b.bossId);
+    const tune = def.tuning[b.difficulty];
+    b.animPhase += dt * (2.6 + (b.phase - 1) * 0.6);
+    b.gearAngle += dt * (1.8 + (b.phase - 1) * 0.9);
+    b.hp = this.opponent.hp;
+    if (b.hitFlashTimer > 0) b.hitFlashTimer = Math.max(0, b.hitFlashTimer - dt);
+    if (b.calloutTimer > 0) b.calloutTimer = Math.max(0, b.calloutTimer - dt);
+    if (b.phaseBannerTimer > 0) b.phaseBannerTimer = Math.max(0, b.phaseBannerTimer - dt);
+    if (this.opponent.hitFlashTimer > 0) this.opponent.hitFlashTimer = Math.max(0, this.opponent.hitFlashTimer - dt);
+    if (this.opponent.hitReactTimer > 0) this.opponent.hitReactTimer = Math.max(0, this.opponent.hitReactTimer - dt);
+    if (this.opponent.specialCalloutTimer > 0) this.opponent.specialCalloutTimer = Math.max(0, this.opponent.specialCalloutTimer - dt);
+    this.opponent.scaleX += (1 - this.opponent.scaleX) * Math.min(1, dt * 10);
+    this.opponent.scaleY += (1 - this.opponent.scaleY) * Math.min(1, dt * 10);
+    this.opponent.knockbackVel.x *= Math.max(0, 1 - dt * 9);
+    this.opponent.knockbackVel.y *= Math.max(0, 1 - dt * 9);
+    this.opponent.pos.x += this.opponent.knockbackVel.x * dt;
+    this.opponent.pos.z += this.opponent.knockbackVel.y * dt;
+    if (this.opponent.knockbackImmunityTimer > 0) this.opponent.knockbackImmunityTimer = Math.max(0, this.opponent.knockbackImmunityTimer - dt);
+
+    // Sub-entity updates
+    this.updateBossHazards(dt);
+    this.updateBossMinions(dt);
+    this.updateBossDecoys(dt);
+    this.updateBossComponents(dt);
+
+    // Stagger state overrides attack logic
+    if (b.staggerTimer > 0) {
+      b.staggerTimer = Math.max(0, b.staggerTimer - dt);
+      b.action = 'stagger';
+      if (b.bossId === 'hollow_titan') {
+        b.weakPointExposed = true;
+        b.armorActive = false;
+      }
+      if (b.staggerTimer <= 0) {
+        b.action = 'idle';
+        b.actionCooldown = 0.7 * tune.attackIntervalMult;
+        if (b.bossId === 'hollow_titan') {
+          b.weakPointExposed = false;
+          b.armorActive = true;
+        }
+      }
+      return;
+    }
+
+    if (b.bossId === 'hollow_titan') this.updateHollowTitan(dt, b, def, tune);
+    else if (b.bossId === 'ink_wraith') this.updateInkWraith(dt, b, def, tune);
+    else this.updateIronDevourer(dt, b, def, tune);
+  }
+
+  private updateHollowTitan(
+    dt: number,
+    b: BossRuntimeState,
+    def: ReturnType<typeof getBossDef>,
+    tune: ReturnType<typeof getBossDef>['tuning']['normal']
+  ): void {
+    const phaseCadence = b.phase === 3 ? 0.72 : b.phase === 2 ? 0.86 : 1.0;
+    const dx = this.player.pos.x - this.opponent.pos.x;
+    const dz = this.player.pos.z - this.opponent.pos.z;
+    const dist = Math.max(1e-3, Math.hypot(dx, dz));
+    const ux = dx / dist;
+    const uz = dz / dist;
+
+    if (b.armorTimer > 0) {
+      b.armorTimer -= dt;
+      if (b.armorTimer <= 0) b.armorActive = false;
+    }
+    if (b.weakPointTimer > 0) {
+      b.weakPointTimer -= dt;
+      if (b.weakPointTimer <= 0) {
+        b.weakPointExposed = false;
+        b.armorActive = true;
+      }
+    }
+
+    if (b.action === 'idle') {
+      // Relentless slow march keeping mid-range pressure
+      const targetDist = 11.5;
+      if (dist > targetDist + 2) {
+        this.moveBossToward(this.player.pos.x, this.player.pos.z, def.moveSpeed, dt);
+      } else if (dist < 6.5) {
+        this.moveBossToward(this.opponent.pos.x - ux * 3, this.opponent.pos.z - uz * 3, def.moveSpeed * 0.7, dt);
+      }
+      b.actionCooldown -= dt;
+      if (b.actionCooldown <= 0) {
+        const cycle = b.phase === 1 ? ['barrage', 'rupture', 'guard'] : b.phase === 2 ? ['barrage', 'rupture', 'cataclysm', 'guard'] : ['cataclysm', 'barrage', 'rupture', 'barrage'];
+        const pick = cycle[b.patternStep % cycle.length];
+        b.patternStep += 1;
+        if (pick === 'barrage') {
+          b.action = 'windup_barrage';
+          b.actionTimer = 0.85 * phaseCadence;
+          b.weakPointExposed = false;
+          this.setBossCallout('STONE BARRAGE');
+          this.audio.playBossWarning();
+        } else if (pick === 'rupture') {
+          b.action = 'windup_rupture';
+          b.actionTimer = 0.95 * phaseCadence;
+          this.setBossCallout('GROUND RUPTURE');
+          // Spawn visible ground-targeted shockwave marker under player
+          const count = b.phase >= 3 ? 2 : 1;
+          for (let i = 0; i < count; i++) {
+            const ox = i === 0 ? 0 : (Math.random() - 0.5) * 6;
+            const oz = i === 0 ? 0 : (Math.random() - 0.5) * 6;
+            b.hazards.push({
+              id: this.nextEntityId++,
+              kind: 'rupture',
+              x: Math.max(-ARENA_HALF_WIDTH + 3, Math.min(ARENA_HALF_WIDTH - 3, this.player.pos.x + ox)),
+              z: Math.max(ARENA_Z_MIN + 3, Math.min(ARENA_Z_MAX - 3, this.player.pos.z + oz)),
+              radius: 3.45,
+              maxRadius: 3.45,
+              telegraphLeft: 1.55 * phaseCadence,
+              telegraphMax: 1.55 * phaseCadence,
+              activeTimer: 0.45,
+              maxActive: 0.45,
+              damage: b.difficulty === 'nightmare' ? 18 : b.difficulty === 'hard' ? 15 : 12,
+              detonated: false,
+              hitPlayer: false,
+              expandSpeed: 0,
+              innerRingRadius: 0,
+            });
+          }
+          this.audio.playBossWarning();
+        } else if (pick === 'guard') {
+          b.action = 'windup_guard';
+          b.actionTimer = 0.65;
+          b.armorActive = true;
+          b.armorTimer = 5.2;
+          b.weakPointExposed = false;
+          this.setBossCallout('TITAN GUARD');
+          this.spawnBurst({ x: this.opponent.pos.x, y: 1.6, z: this.opponent.pos.z }, 12, 'shard');
+          this.audio.playBlock(true);
+        } else {
+          b.action = 'windup_cataclysm';
+          b.actionTimer = 1.25 * phaseCadence;
+          b.actionCounter = tune.shockwaveCount;
+          this.setBossCallout('CATACLYSM — JUMP!', 1.8);
+          b.hazards.push({
+            id: this.nextEntityId++,
+            kind: 'cataclysm',
+            x: this.opponent.pos.x,
+            z: this.opponent.pos.z,
+            radius: 1.4,
+            maxRadius: 34,
+            telegraphLeft: 1.15 * phaseCadence,
+            telegraphMax: 1.15 * phaseCadence,
+            activeTimer: 3.2,
+            maxActive: 3.2,
+            damage: b.difficulty === 'nightmare' ? 20 : b.difficulty === 'hard' ? 17 : 14,
+            detonated: false,
+            hitPlayer: false,
+            expandSpeed: tune.shockwaveSpeed,
+            innerRingRadius: 0.8,
+            waveIndex: 0,
+          });
+          this.audio.playBossWarning();
+        }
+      }
+      return;
+    }
+
+    if (b.action === 'recover') {
+      b.actionTimer -= dt;
+      if (b.actionTimer <= 0) {
+        b.action = 'idle';
+        b.weakPointExposed = false;
+        b.armorActive = true;
+        b.actionCooldown = 1.15 * tune.attackIntervalMult * phaseCadence;
+      }
+      return;
+    }
+
+    b.actionTimer -= dt;
+    if (b.actionTimer > 0) return;
+
+    if (b.action === 'windup_barrage') {
+      const count = tune.barrageCount + (b.phase >= 3 ? 1 : 0);
+      const baseAng = Math.atan2(ux, uz);
+      for (let i = 0; i < count; i++) {
+        const spread = count === 1 ? 0 : ((i / (count - 1)) - 0.5) * 0.72;
+        const ang = baseAng + spread;
+        const origin = { x: this.opponent.pos.x + Math.sin(ang) * 1.9, y: 1.65, z: this.opponent.pos.z + Math.cos(ang) * 1.9 };
+        this.spawnBossProjectile(
+          origin,
+          Math.sin(ang),
+          Math.cos(ang),
+          17.5 * tune.projectileSpeedMult,
+          b.difficulty === 'nightmare' ? 17 : b.difficulty === 'hard' ? 15 : 13,
+          0.95,
+          'box'
+        );
+      }
+      this.spawnBurst({ x: this.opponent.pos.x, y: 1.6, z: this.opponent.pos.z }, 14, 'drop');
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.25);
+      this.audio.playBossAttack(true);
+      // Expose weak point during heavy recovery!
+      b.action = 'recover';
+      b.weakPointExposed = true;
+      b.armorActive = false;
+      b.weakPointTimer = tune.recoveryWindow;
+      b.actionTimer = tune.recoveryWindow;
+      this.setBossCallout('CORE EXPOSED!', 1.4);
+      this.audio.playBossWeakPoint();
+    } else if (b.action === 'windup_rupture') {
+      // Transition to exposed core window so player can punish after dodging
+      b.action = 'recover';
+      b.weakPointExposed = true;
+      b.armorActive = false;
+      b.weakPointTimer = tune.recoveryWindow * 0.9;
+      b.actionTimer = tune.recoveryWindow * 0.9;
+      this.setBossCallout('CORE EXPOSED!', 1.2);
+    } else if (b.action === 'windup_guard') {
+      b.action = 'idle';
+      b.actionCooldown = 1.0 * tune.attackIntervalMult * phaseCadence;
+    } else if (b.action === 'windup_cataclysm') {
+      b.actionCounter -= 1;
+      if (b.actionCounter > 0) {
+        b.actionTimer = 0.95;
+        b.hazards.push({
+          id: this.nextEntityId++,
+          kind: 'cataclysm',
+          x: this.opponent.pos.x,
+          z: this.opponent.pos.z,
+          radius: 1.4,
+          maxRadius: 34,
+          telegraphLeft: 0.72,
+          telegraphMax: 0.72,
+          activeTimer: 3.2,
+          maxActive: 3.2,
+          damage: b.difficulty === 'nightmare' ? 20 : b.difficulty === 'hard' ? 17 : 14,
+          detonated: false,
+          hitPlayer: false,
+          expandSpeed: tune.shockwaveSpeed,
+          innerRingRadius: 0.8,
+          waveIndex: tune.shockwaveCount - b.actionCounter,
+        });
+      } else {
+        b.action = 'recover';
+        b.weakPointExposed = true;
+        b.armorActive = false;
+        b.weakPointTimer = tune.recoveryWindow * 1.1;
+        b.actionTimer = tune.recoveryWindow * 1.1;
+        this.setBossCallout('CORE EXPOSED!', 1.6);
+        this.audio.playBossWeakPoint();
+      }
+    }
+  }
+
+  private updateInkWraith(
+    dt: number,
+    b: BossRuntimeState,
+    def: ReturnType<typeof getBossDef>,
+    tune: ReturnType<typeof getBossDef>['tuning']['normal']
+  ): void {
+    const phaseCadence = b.phase === 3 ? 0.72 : b.phase === 2 ? 0.86 : 1.0;
+
+    if (b.vanished) {
+      b.vanishTimer -= dt;
+      if (b.vanishTimer <= 0) {
+        b.vanished = false;
+        if (b.vanishTarget) {
+          this.opponent.pos.x = b.vanishTarget.x;
+          this.opponent.pos.z = b.vanishTarget.z;
+          b.vanishTarget = null;
+        }
+        this.spawnBurst({ x: this.opponent.pos.x, y: 1.4, z: this.opponent.pos.z }, 16, 'vortex');
+        this.audio.playBossAttack(false);
+        // Ambush phantom shot on reappear
+        const adx = this.player.pos.x - this.opponent.pos.x;
+        const adz = this.player.pos.z - this.opponent.pos.z;
+        this.spawnBossProjectile(
+          { x: this.opponent.pos.x, y: 1.35, z: this.opponent.pos.z },
+          adx,
+          adz,
+          19.5 * tune.projectileSpeedMult,
+          b.difficulty === 'nightmare' ? 15 : b.difficulty === 'hard' ? 13 : 11,
+          0.74,
+          'diamond',
+          { wandering: true }
+        );
+        b.action = 'recover';
+        b.actionTimer = tune.recoveryWindow * 0.78;
+      }
+      return;
+    }
+
+    if (b.action === 'idle') {
+      // Float & orbit laterally around player keeping elusive distance
+      const strafeAng = Math.atan2(this.opponent.pos.x - this.player.pos.x, this.opponent.pos.z - this.player.pos.z) + dt * 0.8;
+      const orbR = 13.5;
+      const tx = Math.max(-ARENA_HALF_WIDTH + 3, Math.min(ARENA_HALF_WIDTH - 3, this.player.pos.x + Math.sin(strafeAng) * orbR));
+      const tz = Math.max(ARENA_Z_MIN + 4, Math.min(ARENA_Z_MAX - 4, this.player.pos.z + Math.cos(strafeAng) * orbR));
+      this.moveBossToward(tx, tz, def.moveSpeed, dt);
+
+      b.actionCooldown -= dt;
+      if (b.actionCooldown <= 0) {
+        const cycle =
+          b.phase === 1
+            ? ['phantom', 'copies', 'vanish']
+            : b.phase === 2
+            ? ['phantom', 'copies', 'vanish', 'reflection']
+            : ['reflection', 'phantom', 'vanish', 'copies'];
+        const pick = cycle[b.patternStep % cycle.length];
+        b.patternStep += 1;
+        if (pick === 'phantom') {
+          b.action = 'windup_phantom';
+          b.actionTimer = 0.65 * phaseCadence;
+          this.setBossCallout('PHANTOM SHOT');
+          this.audio.playBossWarning();
+        } else if (pick === 'copies') {
+          b.action = 'windup_copies';
+          b.actionTimer = 0.7 * phaseCadence;
+          this.setBossCallout('SHADOW COPIES');
+          this.audio.playBossMinion();
+        } else if (pick === 'vanish') {
+          b.action = 'windup_vanish';
+          b.actionTimer = 0.55;
+          this.setBossCallout('VANISH');
+          this.audio.playBossWarning();
+        } else {
+          b.action = 'windup_reflection';
+          b.actionTimer = 1.05 * phaseCadence;
+          this.setBossCallout('ENDLESS REFLECTION', 1.9);
+          this.audio.playBossPhase();
+        }
+      }
+      return;
+    }
+
+    if (b.action === 'recover') {
+      b.actionTimer -= dt;
+      if (b.actionTimer <= 0) {
+        b.action = 'idle';
+        b.actionCooldown = 1.05 * tune.attackIntervalMult * phaseCadence;
+      }
+      return;
+    }
+
+    b.actionTimer -= dt;
+    if (b.actionTimer > 0) return;
+
+    const dx = this.player.pos.x - this.opponent.pos.x;
+    const dz = this.player.pos.z - this.opponent.pos.z;
+    const baseAng = Math.atan2(dx, dz);
+
+    if (b.action === 'windup_phantom') {
+      const shots = tune.barrageCount;
+      for (let i = 0; i < shots; i++) {
+        const offset = shots === 1 ? 0 : ((i / (shots - 1)) - 0.5) * 0.85;
+        const ang = baseAng + offset;
+        this.spawnBossProjectile(
+          { x: this.opponent.pos.x, y: 1.35, z: this.opponent.pos.z },
+          Math.sin(ang),
+          Math.cos(ang),
+          18.5 * tune.projectileSpeedMult,
+          b.difficulty === 'nightmare' ? 14 : b.difficulty === 'hard' ? 12 : 10,
+          0.7,
+          'diamond',
+          { wandering: true }
+        );
+      }
+      this.audio.playBossAttack(false);
+      b.action = 'recover';
+      b.actionTimer = tune.recoveryWindow * 0.7;
+    } else if (b.action === 'windup_copies') {
+      const want = tune.decoyCount;
+      for (let i = 0; i < want && b.decoys.length < want; i++) {
+        const ang = (i / want) * Math.PI * 2 + Math.random() * 0.6;
+        const px = Math.max(-ARENA_HALF_WIDTH + 3, Math.min(ARENA_HALF_WIDTH - 3, this.opponent.pos.x + Math.cos(ang) * 5.2));
+        const pz = Math.max(ARENA_Z_MIN + 4, Math.min(ARENA_Z_MAX - 4, this.opponent.pos.z + Math.sin(ang) * 4.5));
+        b.decoys.push({
+          id: this.nextEntityId++,
+          pos: { x: px, y: 0, z: pz },
+          orbitAngle: ang,
+          life: 0,
+          maxLife: 9.0,
+          jitterSeed: Math.random() * 100,
+          fireTimer: 1.6 + Math.random() * 1.1,
+        });
+        this.spawnBurst({ x: px, y: 1.2, z: pz }, 10, 'vortex');
+      }
+      b.action = 'idle';
+      b.actionCooldown = 1.0 * tune.attackIntervalMult * phaseCadence;
+    } else if (b.action === 'windup_vanish') {
+      this.spawnBurst({ x: this.opponent.pos.x, y: 1.2, z: this.opponent.pos.z }, 16, 'vortex');
+      b.vanished = true;
+      b.vanishTimer = 0.75;
+      const side = Math.random() < 0.5 ? -1 : 1;
+      const distZ = this.player.pos.z < 24 ? 36 : 12;
+      b.vanishTarget = {
+        x: Math.max(-ARENA_HALF_WIDTH + 3.5, Math.min(ARENA_HALF_WIDTH - 3.5, side * (6 + Math.random() * 6))),
+        z: Math.max(ARENA_Z_MIN + 4.5, Math.min(ARENA_Z_MAX - 4.5, distZ + (Math.random() - 0.5) * 6)),
+      };
+      b.action = 'idle';
+    } else if (b.action === 'windup_reflection') {
+      // Spawn ring of illusions firing synchronized volleys inward toward the player
+      const count = tune.decoyCount + 1;
+      b.decoys = [];
+      for (let i = 0; i < count; i++) {
+        const ang = (i / count) * Math.PI * 2;
+        const rx = Math.max(-ARENA_HALF_WIDTH + 2.5, Math.min(ARENA_HALF_WIDTH - 2.5, this.player.pos.x + Math.cos(ang) * 9.5));
+        const rz = Math.max(ARENA_Z_MIN + 3, Math.min(ARENA_Z_MAX - 3, this.player.pos.z + Math.sin(ang) * 9.5));
+        b.decoys.push({
+          id: this.nextEntityId++,
+          pos: { x: rx, y: 0, z: rz },
+          orbitAngle: ang,
+          life: 0,
+          maxLife: 5.5,
+          jitterSeed: Math.random() * 100,
+          fireTimer: 0.7 + i * 0.25,
+        });
+        this.spawnBurst({ x: rx, y: 1.2, z: rz }, 9, 'vortex');
+      }
+      // Real boss also fires a curving diamond shot
+      this.spawnBossProjectile(
+        { x: this.opponent.pos.x, y: 1.4, z: this.opponent.pos.z },
+        dx,
+        dz,
+        19.0 * tune.projectileSpeedMult,
+        b.difficulty === 'nightmare' ? 16 : b.difficulty === 'hard' ? 14 : 12,
+        0.78,
+        'diamond',
+        { wandering: true }
+      );
+      this.audio.playBossAttack(true);
+      b.action = 'recover';
+      b.actionTimer = tune.recoveryWindow;
+    }
+  }
+
+  private updateIronDevourer(
+    dt: number,
+    b: BossRuntimeState,
+    def: ReturnType<typeof getBossDef>,
+    tune: ReturnType<typeof getBossDef>['tuning']['normal']
+  ): void {
+    const phaseCadence = b.phase === 3 ? 0.72 : b.phase === 2 ? 0.86 : 1.0;
+    const deadPods = b.components.filter((c) => c.destroyed).length;
+    const fireSlowMult = deadPods === 0 ? 1.0 : deadPods === 1 ? 1.28 : 1.55;
+
+    const dx = this.player.pos.x - this.opponent.pos.x;
+    const dz = this.player.pos.z - this.opponent.pos.z;
+    const dist = Math.max(1e-3, Math.hypot(dx, dz));
+    const ux = dx / dist;
+    const uz = dz / dist;
+
+    if (b.action === 'idle') {
+      // Aggressive march keeping pressure while circling
+      const tx = this.player.pos.x - ux * 10.5;
+      const tz = this.player.pos.z - uz * 10.5;
+      this.moveBossToward(tx, tz, def.moveSpeed, dt);
+      b.actionCooldown -= dt;
+      if (b.actionCooldown <= 0) {
+        const cycle =
+          b.phase === 1
+            ? ['mg', 'missile', 'minions']
+            : b.phase === 2
+            ? ['mg', 'missile', 'overload', 'minions']
+            : ['overload', 'mg', 'missile', 'minions'];
+        const pick = cycle[b.patternStep % cycle.length];
+        b.patternStep += 1;
+        if (pick === 'mg') {
+          b.action = 'windup_mg';
+          b.actionTimer = 0.65 * phaseCadence;
+          b.actionCounter = tune.barrageCount;
+          this.setBossCallout('MACHINE GUN');
+          this.audio.playBossWarning();
+        } else if (pick === 'missile') {
+          b.action = 'windup_missile';
+          b.actionTimer = 0.88 * phaseCadence;
+          this.setBossCallout('MISSILES LOCKED!');
+          for (let i = 0; i < tune.missileCount; i++) {
+            b.hazards.push({
+              id: this.nextEntityId++,
+              kind: 'missile_mark',
+              x: Math.max(-ARENA_HALF_WIDTH + 2.5, Math.min(ARENA_HALF_WIDTH - 2.5, this.player.pos.x + (i - (tune.missileCount - 1) * 0.5) * 3.8)),
+              z: Math.max(ARENA_Z_MIN + 2.5, Math.min(ARENA_Z_MAX - 2.5, this.player.pos.z + (Math.random() - 0.5) * 2.5)),
+              radius: 2.0,
+              maxRadius: 2.0,
+              telegraphLeft: 1.05 * phaseCadence,
+              telegraphMax: 1.05 * phaseCadence,
+              activeTimer: 0.3,
+              maxActive: 0.3,
+              damage: b.difficulty === 'nightmare' ? 16 : b.difficulty === 'hard' ? 13 : 11,
+              detonated: false,
+              hitPlayer: false,
+              expandSpeed: 0,
+              innerRingRadius: 0,
+            });
+          }
+          this.audio.playBossWarning();
+        } else if (pick === 'minions') {
+          b.action = 'windup_minions';
+          b.actionTimer = 0.6;
+          this.setBossCallout('DEPLOYING DRONES');
+          this.audio.playBossMinion();
+        } else {
+          b.action = 'windup_overload';
+          b.actionTimer = 1.2 * phaseCadence;
+          b.actionCounter = tune.overloadShots;
+          this.setBossCallout('OVERLOAD CHARGING!', 1.8);
+          b.hazards.push({
+            id: this.nextEntityId++,
+            kind: 'overload_charge',
+            x: this.opponent.pos.x,
+            z: this.opponent.pos.z,
+            radius: 3.4,
+            maxRadius: 3.4,
+            telegraphLeft: 1.15 * phaseCadence,
+            telegraphMax: 1.15 * phaseCadence,
+            activeTimer: 0.35,
+            maxActive: 0.35,
+            damage: 0,
+            detonated: false,
+            hitPlayer: true,
+            expandSpeed: 0,
+            innerRingRadius: 0,
+          });
+          this.audio.playBossWarning();
+        }
+      }
+      return;
+    }
+
+    if (b.action === 'recover') {
+      b.actionTimer -= dt;
+      if (b.actionTimer <= 0) {
+        b.action = 'idle';
+        b.actionCooldown = 1.0 * tune.attackIntervalMult * phaseCadence * fireSlowMult;
+      }
+      return;
+    }
+
+    if (b.action === 'firing_mg') {
+      b.actionTimer -= dt;
+      if (b.actionTimer <= 0) {
+        const ang = Math.atan2(dx, dz) + (Math.random() - 0.5) * 0.24;
+        this.spawnBossProjectile(
+          { x: this.opponent.pos.x + Math.sin(ang) * 1.7, y: 1.4, z: this.opponent.pos.z + Math.cos(ang) * 1.7 },
+          Math.sin(ang),
+          Math.cos(ang),
+          22.5 * tune.projectileSpeedMult,
+          b.difficulty === 'nightmare' ? 9 : 7,
+          0.48,
+          'circle'
+        );
+        this.audio.playBossAttack(false);
+        b.actionCounter -= 1;
+        if (b.actionCounter <= 0) {
+          b.action = 'recover';
+          b.actionTimer = tune.recoveryWindow * 0.72;
+        } else {
+          b.actionTimer = 0.16 * fireSlowMult;
+        }
+      }
+      return;
+    }
+
+    if (b.action === 'firing_overload') {
+      b.actionTimer -= dt;
+      if (b.actionTimer <= 0) {
+        const baseAng = Math.atan2(dx, dz);
+        const spread = (Math.random() - 0.5) * 0.95;
+        const ang = baseAng + spread;
+        this.spawnBossProjectile(
+          { x: this.opponent.pos.x + Math.sin(ang) * 1.9, y: 1.5, z: this.opponent.pos.z + Math.cos(ang) * 1.9 },
+          Math.sin(ang),
+          Math.cos(ang),
+          20.0 * tune.projectileSpeedMult,
+          b.difficulty === 'nightmare' ? 14 : b.difficulty === 'hard' ? 12 : 10,
+          0.72,
+          'triangle',
+          { seeking: true, seekRate: 0.75 }
+        );
+        this.audio.playBossAttack(true);
+        b.actionCounter -= 1;
+        if (b.actionCounter <= 0) {
+          b.action = 'recover';
+          b.actionTimer = tune.recoveryWindow * 1.05;
+        } else {
+          b.actionTimer = 0.18 * fireSlowMult;
+        }
+      }
+      return;
+    }
+
+    b.actionTimer -= dt;
+    if (b.actionTimer > 0) return;
+
+    if (b.action === 'windup_mg') {
+      b.action = 'firing_mg';
+      b.actionTimer = 0;
+    } else if (b.action === 'windup_missile') {
+      const baseAng = Math.atan2(dx, dz);
+      for (let i = 0; i < tune.missileCount; i++) {
+        const off = tune.missileCount === 1 ? 0 : ((i / (tune.missileCount - 1)) - 0.5) * 1.1;
+        const ang = baseAng + off;
+        this.spawnBossProjectile(
+          { x: this.opponent.pos.x + Math.sin(ang) * 2.0, y: 1.85, z: this.opponent.pos.z + Math.cos(ang) * 2.0 },
+          Math.sin(ang),
+          Math.cos(ang),
+          14.5 * tune.projectileSpeedMult,
+          b.difficulty === 'nightmare' ? 16 : b.difficulty === 'hard' ? 14 : 12,
+          0.7,
+          'triangle',
+          { seeking: true, seekRate: b.difficulty === 'nightmare' ? 2.1 : 1.55, maxAge: 4.5 }
+        );
+      }
+      this.audio.playBossAttack(true);
+      b.action = 'recover';
+      b.actionTimer = tune.recoveryWindow * 0.8;
+    } else if (b.action === 'windup_minions') {
+      const want = tune.minionMax;
+      while (b.minions.length < want) {
+        const ang = (b.minions.length / Math.max(1, want)) * Math.PI * 2 + Math.random() * 0.8;
+        const mx = Math.max(-ARENA_HALF_WIDTH + 3, Math.min(ARENA_HALF_WIDTH - 3, this.opponent.pos.x + Math.cos(ang) * 4.4));
+        const mz = Math.max(ARENA_Z_MIN + 3.5, Math.min(ARENA_Z_MAX - 3.5, this.opponent.pos.z + Math.sin(ang) * 3.8));
+        b.minions.push({
+          id: this.nextEntityId++,
+          pos: { x: mx, y: 0.9, z: mz },
+          vel: { x: 0, z: 0 },
+          hp: tune.minionHp,
+          maxHp: tune.minionHp,
+          fireCooldown: 1.4 + Math.random() * 1.2,
+          orbitAngle: ang,
+          hitFlashTimer: 0,
+          bobPhase: Math.random() * Math.PI * 2,
+        });
+        this.spawnBurst({ x: mx, y: 1.0, z: mz }, 8, 'spark');
+      }
+      b.action = 'idle';
+      b.actionCooldown = 1.0 * tune.attackIntervalMult * phaseCadence;
+    } else if (b.action === 'windup_overload') {
+      this.shakeIntensity = Math.max(this.shakeIntensity, 0.34);
+      this.audio.playBossImpact();
+      b.action = 'firing_overload';
+      b.actionTimer = 0;
+    }
+  }
+
+  private updateBossHazards(dt: number): void {
+    const b = this.activeBoss;
+    if (!b) return;
+    const kept: BossHazardEntity[] = [];
+    for (const h of b.hazards) {
+      if (h.kind === 'overload_charge') {
+        h.x = this.opponent.pos.x;
+        h.z = this.opponent.pos.z;
+      }
+      if (!h.detonated) {
+        h.telegraphLeft -= dt;
+        if (h.telegraphLeft <= 0) {
+          h.detonated = true;
+          if (h.kind === 'rupture') {
+            this.spawnBurst({ x: h.x, y: 0.25, z: h.z }, 16, 'drop');
+            this.spawnBurst({ x: h.x, y: 0.25, z: h.z }, 12, 'shard');
+            this.shakeIntensity = Math.max(this.shakeIntensity, 0.3);
+            this.audio.playBossImpact();
+            const d = Math.hypot(this.player.pos.x - h.x, this.player.pos.z - h.z);
+            if (!h.hitPlayer && d <= h.radius + FIGHTER_RADIUS * 0.5 && this.player.pos.y < 1.35) {
+              h.hitPlayer = true;
+              this.applyDamage(this.player, h.damage, false, 'RUPTURE!', { heavy: true, knockbackMult: 1.25 });
+            }
+          } else if (h.kind === 'cataclysm') {
+            this.shakeIntensity = Math.max(this.shakeIntensity, 0.38);
+            this.audio.playBossImpact();
+            this.spawnBurst({ x: h.x, y: 0.3, z: h.z }, 20, 'line');
+          }
+        }
+        kept.push(h);
+        continue;
+      }
+
+      if (h.kind === 'cataclysm') {
+        h.radius += h.expandSpeed * dt;
+        h.innerRingRadius = Math.max(0, h.radius - 1.5);
+        h.activeTimer -= dt;
+        const d = Math.hypot(this.player.pos.x - h.x, this.player.pos.z - h.z);
+        if (!h.hitPlayer && d >= h.innerRingRadius && d <= h.radius + FIGHTER_RADIUS * 0.45 && this.player.pos.y < 1.05) {
+          h.hitPlayer = true;
+          this.applyDamage(this.player, h.damage, false, 'CATACLYSM!', { heavy: true, knockbackMult: 1.3 });
+        }
+        if (h.activeTimer > 0 && h.radius < h.maxRadius) kept.push(h);
+      } else {
+        h.activeTimer -= dt;
+        if (h.activeTimer > 0) kept.push(h);
+      }
+    }
+    b.hazards = kept;
+  }
+
+  private updateBossMinions(dt: number): void {
+    const b = this.activeBoss;
+    if (!b || b.minions.length === 0) return;
+    const tune = getBossDef(b.bossId).tuning[b.difficulty];
+    for (const m of b.minions) {
+      m.bobPhase += dt * 4.2;
+      m.orbitAngle += dt * 1.1;
+      if (m.hitFlashTimer > 0) m.hitFlashTimer = Math.max(0, m.hitFlashTimer - dt);
+      const tx = this.player.pos.x + Math.cos(m.orbitAngle) * 8.5;
+      const tz = this.player.pos.z + Math.sin(m.orbitAngle) * 8.5;
+      const mdx = tx - m.pos.x;
+      const mdz = tz - m.pos.z;
+      const md = Math.max(1e-3, Math.hypot(mdx, mdz));
+      m.pos.x += (mdx / md) * 4.6 * dt;
+      m.pos.z += (mdz / md) * 4.6 * dt;
+      m.pos.x = Math.max(-ARENA_HALF_WIDTH + 1.5, Math.min(ARENA_HALF_WIDTH - 1.5, m.pos.x));
+      m.pos.z = Math.max(ARENA_Z_MIN + 2, Math.min(ARENA_Z_MAX - 2, m.pos.z));
+      m.fireCooldown -= dt;
+      if (m.fireCooldown <= 0) {
+        m.fireCooldown = tune.minionFireInterval;
+        this.spawnBossProjectile(
+          { x: m.pos.x, y: 1.1, z: m.pos.z },
+          this.player.pos.x - m.pos.x,
+          this.player.pos.z - m.pos.z,
+          15.5 * tune.projectileSpeedMult,
+          6,
+          0.45,
+          'circle'
+        );
+      }
+    }
+    b.minions = b.minions.filter((m) => m.hp > 0);
+  }
+
+  private updateBossDecoys(dt: number): void {
+    const b = this.activeBoss;
+    if (!b || b.decoys.length === 0) return;
+    const tune = getBossDef(b.bossId).tuning[b.difficulty];
+    for (const d of b.decoys) {
+      d.life += dt;
+      d.orbitAngle += dt * 0.45;
+      d.fireTimer -= dt;
+      if (d.fireTimer <= 0) {
+        d.fireTimer = 2.4;
+        this.spawnBossProjectile(
+          { x: d.pos.x, y: 1.25, z: d.pos.z },
+          this.player.pos.x - d.pos.x,
+          this.player.pos.z - d.pos.z,
+          16.0 * tune.projectileSpeedMult,
+          7,
+          0.55,
+          'diamond'
+        );
+      }
+    }
+    b.decoys = b.decoys.filter((d) => d.life < d.maxLife);
+  }
+
+  private updateBossComponents(dt: number): void {
+    const b = this.activeBoss;
+    if (!b || b.components.length === 0) return;
+    for (const c of b.components) {
+      if (c.hitFlashTimer > 0) c.hitFlashTimer = Math.max(0, c.hitFlashTimer - dt);
+      const ang = Math.atan2(this.player.pos.x - this.opponent.pos.x, this.player.pos.z - this.opponent.pos.z) + c.angleOffset;
+      c.pos.x = this.opponent.pos.x + Math.sin(ang) * 2.45;
+      c.pos.y = 1.55 + Math.sin(b.animPhase + c.angleOffset) * 0.14;
+      c.pos.z = this.opponent.pos.z + Math.cos(ang) * 2.45;
+    }
+  }
+
+  private resolveBossEntityHits(): void {
+    const b = this.activeBoss;
+    if (!b) return;
+    for (const p of this.projectiles) {
+      if (p.remainingPower <= 0.1 || p.owner !== 'player') continue;
+
+      // 1. Check boss decoys (Ink Wraith) — break in 1 hit without hurting real boss
+      let consumed = false;
+      for (const d of b.decoys) {
+        if (Math.hypot(p.pos.x - d.pos.x, p.pos.z - d.pos.z) <= p.hitRadius + 1.05) {
+          this.spawnBurst({ x: d.pos.x, y: 1.2, z: d.pos.z }, 10, 'vortex');
+          this.spawnFloatingText({ x: d.pos.x, y: 2.3, z: d.pos.z }, 'ILLUSION!', true, 0.92);
+          d.life = d.maxLife + 1;
+          p.remainingPower = 0;
+          this.audio.playProjectileDestroy();
+          consumed = true;
+          break;
+        }
+      }
+      if (consumed) continue;
+
+      // 2. Check Iron Devourer destructible turret pods
+      for (const c of b.components) {
+        if (c.destroyed) continue;
+        if (Math.hypot(p.pos.x - c.pos.x, p.pos.z - c.pos.z) <= p.hitRadius + c.radius + 0.25) {
+          const dmg = Math.max(2, Math.round(p.remainingPower * DAMAGE_PER_POWER * 1.15));
+          c.hp = Math.max(0, c.hp - dmg);
+          c.hitFlashTimer = 0.2;
+          this.spawnBurst(c.pos, 8, 'spark');
+          this.spawnFloatingText({ x: c.pos.x, y: c.pos.y + 0.9, z: c.pos.z }, `-${dmg} ${c.label}`, true, 0.88);
+          p.remainingPower = 0;
+          if (c.hp <= 0) {
+            c.destroyed = true;
+            b.staggerTimer = 2.6;
+            b.action = 'stagger';
+            this.shakeIntensity = Math.max(this.shakeIntensity, 0.36);
+            this.spawnBurst(c.pos, 18, 'shard');
+            this.spawnFloatingText({ x: c.pos.x, y: c.pos.y + 1.4, z: c.pos.z }, `${c.label} BROKEN!`, true, 1.22);
+            this.setBossCallout('OVERLOAD BREAK!', 2.0);
+            this.audio.playBossWeakPoint();
+            this.audio.playBossImpact();
+          } else {
+            this.audio.playLightImpact();
+          }
+          consumed = true;
+          break;
+        }
+      }
+      if (consumed) continue;
+
+      // 3. Check destructible minions (Iron Devourer drones)
+      for (const m of b.minions) {
+        if (m.hp <= 0) continue;
+        if (Math.hypot(p.pos.x - m.pos.x, p.pos.z - m.pos.z) <= p.hitRadius + 0.88) {
+          const dmg = Math.max(3, Math.round(p.remainingPower * DAMAGE_PER_POWER * 1.1));
+          m.hp = Math.max(0, m.hp - dmg);
+          m.hitFlashTimer = 0.16;
+          this.spawnBurst(m.pos, 7, 'spark');
+          p.remainingPower = 0;
+          if (m.hp <= 0) {
+            this.spawnBurst(m.pos, 14, 'shard');
+            this.spawnFloatingText({ x: m.pos.x, y: m.pos.y + 1.0, z: m.pos.z }, 'DRONE DOWN!', true, 0.92);
+            this.addUltCharge(this.player, 10);
+            this.audio.playHeavyImpact();
+          } else {
+            this.audio.playLightImpact();
+          }
+          break;
+        }
+      }
+    }
+    b.decoys = b.decoys.filter((d) => d.life < d.maxLife);
+    b.minions = b.minions.filter((m) => m.hp > 0);
+  }
+
   public getHudSnapshot(): HudSnapshot {
     const pDef = CHARACTERS[this.player.characterId];
     const ultDef = getUltimateVariationDef(this.player.characterId, this.player.ultimateVariation);
+    const activeBoss = this.activeBoss;
+    const bossDef = activeBoss ? getBossDef(activeBoss.bossId) : null;
     return {
       phase: this.phase,
       player: {
@@ -8529,6 +9643,30 @@ export class GameEngine {
         ultimateCharge: Math.floor(this.opponent.ultimateCharge),
         activeStatuses: this.getActiveStatuses(this.opponent),
       },
+      boss: activeBoss && bossDef
+        ? {
+            bossId: activeBoss.bossId,
+            name: bossDef.name,
+            role: bossDef.role,
+            difficulty: activeBoss.difficulty,
+            phase: activeBoss.phase,
+            phaseThresholds: bossDef.tuning[activeBoss.difficulty].phaseThresholds,
+            hp: Math.ceil(activeBoss.hp),
+            maxHp: activeBoss.maxHp,
+            armorActive: activeBoss.armorActive,
+            weakPointExposed: activeBoss.weakPointExposed,
+            staggered: activeBoss.staggerTimer > 0,
+            vanished: activeBoss.vanished,
+            activeComponents: activeBoss.components.filter((c) => !c.destroyed).length,
+            totalComponents: activeBoss.components.length,
+            activeMinions: activeBoss.minions.length,
+            activeDecoys: activeBoss.decoys.length,
+            callout: activeBoss.calloutText,
+            calloutActive: activeBoss.calloutTimer > 0,
+            phaseBannerActive: activeBoss.phaseBannerTimer > 0,
+            warningActive: activeBoss.hazards.some((h) => !h.detonated),
+          }
+        : null,
       stats: { ...this.stats },
       matchTime: this.matchTime,
       lastEvent: this.lastEvent,

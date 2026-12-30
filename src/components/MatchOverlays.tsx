@@ -8,7 +8,8 @@ export const PauseOverlay: React.FC<{
   onRestart: () => void;
   onMenu: () => void;
   isTournament?: boolean;
-}> = ({ onResume, onRestart, onMenu, isTournament = false }) => (
+  isBoss?: boolean;
+}> = ({ onResume, onRestart, onMenu, isTournament = false, isBoss = false }) => (
   <div className="fixed inset-0 z-40 bg-white/85 flex items-center justify-center p-4">
     <div
       className="bg-white border-4 border-black p-6 w-full max-w-[320px] flex flex-col gap-4 text-center"
@@ -37,7 +38,7 @@ export const PauseOverlay: React.FC<{
           onClick={onMenu}
           className="ink-btn py-2 font-bold text-sm cursor-pointer"
         >
-          {isTournament ? 'Exit to Bracket' : 'Main Menu'}
+          {isTournament ? 'Exit to Bracket' : isBoss ? 'Exit to Bosses' : 'Main Menu'}
         </button>
       </div>
     </div>
@@ -52,20 +53,35 @@ export interface MatchTournamentInfo {
   currencyGained: number;
 }
 
+export interface MatchBossInfo {
+  bossName: string;
+  difficulty: string;
+  phaseReached: 1 | 2 | 3;
+  alreadyClaimed: boolean;
+  notes: string[];
+  currencyGained: number;
+}
+
 export const MatchResultOverlay: React.FC<{
   hud: HudSnapshot;
   rewardSummary?: MatchRewardSummary | null;
   tournamentInfo?: MatchTournamentInfo | null;
+  bossInfo?: MatchBossInfo | null;
   onTournamentNext?: () => void;
   onTournamentBracket?: () => void;
+  onBossRetry?: () => void;
+  onBossSelect?: () => void;
   onRematch: () => void;
   onMenu: () => void;
 }> = ({
   hud,
   rewardSummary,
   tournamentInfo,
+  bossInfo,
   onTournamentNext,
   onTournamentBracket,
+  onBossRetry,
+  onBossSelect,
   onRematch,
   onMenu,
 }) => {
@@ -87,6 +103,11 @@ export const MatchResultOverlay: React.FC<{
               {tournamentInfo.isReplay ? ' (Replay)' : ''}
             </div>
           )}
+          {bossInfo && (
+            <div className="text-[10px] font-mono-num uppercase tracking-wider font-bold mb-1">
+              Boss Battle · {bossInfo.difficulty} · Phase {bossInfo.phaseReached}
+            </div>
+          )}
           <h2 className="font-display text-3xl sm:text-4xl tracking-wider leading-none">
             {tournamentInfo?.status === 'champion'
               ? 'CHAMPION!'
@@ -95,7 +116,9 @@ export const MatchResultOverlay: React.FC<{
               : 'DEFEAT'}
           </h2>
           <p className="text-xs font-mono-num text-black/70 mt-1">
-            {playerChar.name} ({playerChar.subtitle}) vs {oppChar.name} ({oppChar.subtitle}) · {secs}s
+            {bossInfo
+              ? `${playerChar.name} vs ${bossInfo.bossName} · ${secs}s`
+              : `${playerChar.name} (${playerChar.subtitle}) vs ${oppChar.name} (${oppChar.subtitle}) · ${secs}s`}
           </p>
         </div>
 
@@ -200,6 +223,27 @@ export const MatchResultOverlay: React.FC<{
           </div>
         )}
 
+        {bossInfo && bossInfo.notes.length > 0 && (
+          <div className="border-2 border-black p-2.5 flex flex-col gap-1 bg-neutral-50">
+            <div className="flex items-baseline justify-between text-[10.5px] font-mono-num font-bold uppercase">
+              <span>{bossInfo.alreadyClaimed ? 'Replay Clear' : 'Boss Rewards'}</span>
+              {bossInfo.currencyGained > 0 && (
+                <span>+{bossInfo.currencyGained} Ink Seals</span>
+              )}
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {bossInfo.notes.map((n, i) => (
+                <span
+                  key={i}
+                  className="border border-black/50 bg-white px-1.5 py-0.5 text-[9.5px] font-mono-num"
+                >
+                  {n}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
         <div className="flex gap-2.5 pt-0.5">
           {tournamentInfo ? (
             <>
@@ -220,6 +264,23 @@ export const MatchResultOverlay: React.FC<{
                 className="ink-btn px-4 py-2 font-bold text-sm cursor-pointer"
               >
                 {tournamentInfo.status === 'active' ? 'Bracket' : 'Menu'}
+              </button>
+            </>
+          ) : bossInfo ? (
+            <>
+              <button
+                type="button"
+                onClick={onBossRetry || onRematch}
+                className="ink-btn-solid flex-1 py-2 font-display text-base tracking-wide cursor-pointer"
+              >
+                {victory ? 'REMATCH BOSS' : 'RETRY BOSS'}
+              </button>
+              <button
+                type="button"
+                onClick={onBossSelect || onMenu}
+                className="ink-btn px-4 py-2 font-bold text-sm cursor-pointer"
+              >
+                Bosses
               </button>
             </>
           ) : (

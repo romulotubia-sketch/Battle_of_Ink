@@ -62,12 +62,15 @@ export const BattlefieldHUD: React.FC<BattlefieldHUDProps> = ({
   const playerChar = CHARACTERS[hud.player.characterId];
   const oppChar = CHARACTERS[hud.opponent.characterId];
 
+  const boss = hud.boss ?? null;
+  const oppHpVal = boss ? boss.hp : hud.opponent.hp;
+  const oppHpMax = boss ? boss.maxHp : hud.opponent.maxHp;
   const [playerTrail, setPlayerTrail] = useState(hud.player.hp);
-  const [oppTrail, setOppTrail] = useState(hud.opponent.hp);
+  const [oppTrail, setOppTrail] = useState(oppHpVal);
   const [playerHurt, setPlayerHurt] = useState(false);
   const [oppHurt, setOppHurt] = useState(false);
   const playerLow = hud.player.hp > 0 && hud.player.hp / Math.max(1, hud.player.maxHp) <= 0.3;
-  const oppLow = hud.opponent.hp > 0 && hud.opponent.hp / Math.max(1, hud.opponent.maxHp) <= 0.3;
+  const oppLow = oppHpVal > 0 && oppHpVal / Math.max(1, oppHpMax) <= 0.3;
 
   useEffect(() => {
     if (hud.player.hp > playerTrail) {
@@ -86,20 +89,20 @@ export const BattlefieldHUD: React.FC<BattlefieldHUDProps> = ({
   }, [hud.player.hp, playerTrail]);
 
   useEffect(() => {
-    if (hud.opponent.hp > oppTrail) {
-      setOppTrail(hud.opponent.hp);
+    if (oppHpVal > oppTrail) {
+      setOppTrail(oppHpVal);
       return;
     }
-    if (hud.opponent.hp < oppTrail) {
+    if (oppHpVal < oppTrail) {
       setOppHurt(true);
       const tFlash = setTimeout(() => setOppHurt(false), 180);
-      const tTrail = setTimeout(() => setOppTrail(hud.opponent.hp), 340);
+      const tTrail = setTimeout(() => setOppTrail(oppHpVal), 340);
       return () => {
         clearTimeout(tFlash);
         clearTimeout(tTrail);
       };
     }
-  }, [hud.opponent.hp, oppTrail]);
+  }, [oppHpVal, oppTrail]);
 
   return (
     <div className="pointer-events-none absolute top-0 left-0 right-0 z-10 p-2 sm:p-3 flex items-start justify-between gap-1.5 sm:gap-2">
@@ -222,67 +225,163 @@ export const BattlefieldHUD: React.FC<BattlefieldHUDProps> = ({
         </button>
       </div>
 
-      {/* Opponent HP & Ink cluster (top-right) */}
-      <div
-        className={`flex-1 min-w-0 max-w-[215px] px-1.5 sm:px-2 py-1 sm:py-1.5 border-2 border-black transition-transform ${
-          oppHurt ? 'bg-black text-white animate-ink-shake' : 'bg-white/92 text-black'
-        }`}
-        style={{ boxShadow: oppLow && !oppHurt ? '3px 3px 0px #000000' : '2px 2px 0px #000000' }}
-      >
-        <div className="flex items-baseline justify-between gap-1 mb-0.5">
-          <div className="flex items-center gap-1 shrink-0">
-            <span className="font-mono-num text-[10px] sm:text-[11px] font-bold">
-              {hud.opponent.hp}/{hud.opponent.maxHp}
+      {/* Opponent HP & Ink cluster OR Dedicated Boss Health Bar (top-right) */}
+      {boss ? (
+        <div
+          className={`flex-1 min-w-0 max-w-[265px] px-2 py-1.5 border-2 border-black transition-transform ${
+            oppHurt ? 'bg-black text-white animate-ink-shake' : 'bg-white/94 text-black'
+          }`}
+          style={{ boxShadow: boss.warningActive ? '3px 3px 0px #000000' : '2px 2px 0px #000000' }}
+        >
+          <div className="flex items-baseline justify-between gap-1.5 mb-0.5">
+            <span className="font-mono-num text-[9.5px] font-bold shrink-0">
+              {Math.ceil(boss.hp)}/{boss.maxHp}
             </span>
-            {oppLow && (
-              <span className="px-1 border border-black bg-black text-white font-mono-num text-[8px] font-bold leading-tight animate-pulse">
-                LOW
+            <span className="text-[10.5px] sm:text-[11px] font-bold tracking-tight truncate">
+              {boss.name}
+            </span>
+          </div>
+          <div className="flex items-center justify-between gap-1 text-[8px] font-mono-num uppercase mb-1 opacity-80">
+            <span className="font-bold">
+              Phase {boss.phase === 1 ? 'I' : boss.phase === 2 ? 'II' : 'III'}
+            </span>
+            <span className={`px-1 border ${oppHurt ? 'border-white' : 'border-black'} leading-tight`}>
+              {boss.difficulty}
+            </span>
+          </div>
+          {/* Boss HP bar with phase threshold notch ticks */}
+          <div className="relative w-full h-3 sm:h-3.5 border-2 border-black bg-white overflow-hidden">
+            {oppTrail > boss.hp && (
+              <div
+                className="absolute inset-0 ink-hatch-light origin-left"
+                style={{ transform: `scaleX(${Math.max(0, Math.min(1, oppTrail / Math.max(1, boss.maxHp)))})` }}
+              />
+            )}
+            <div
+              className={`relative h-full origin-left transition-transform duration-100 ${
+                oppLow ? 'ink-hatch' : 'bg-black'
+              }`}
+              style={{ transform: `scaleX(${Math.max(0, Math.min(1, boss.hp / Math.max(1, boss.maxHp)))})` }}
+            />
+            {boss.phaseThresholds.map((th, i) => (
+              <div
+                key={i}
+                className="pointer-events-none absolute top-0 bottom-0 w-[2px] bg-white border-x border-black"
+                style={{ left: `${Math.round(th * 100)}%` }}
+              />
+            ))}
+          </div>
+          <div className="flex justify-end gap-1 mt-1 flex-wrap">
+            {boss.armorActive && (
+              <span className="border border-black bg-white text-black px-1 text-[8px] font-mono-num font-bold leading-tight">
+                ARMORED
+              </span>
+            )}
+            {boss.weakPointExposed && (
+              <span className="bg-black text-white px-1 text-[8px] font-mono-num font-bold leading-tight animate-pulse">
+                WEAK POINT!
+              </span>
+            )}
+            {boss.staggered && (
+              <span className="bg-black text-white px-1 text-[8px] font-mono-num font-bold leading-tight">
+                STAGGERED
+              </span>
+            )}
+            {boss.vanished && (
+              <span className="border border-dashed border-black bg-white text-black px-1 text-[8px] font-mono-num font-bold leading-tight">
+                VANISHED
+              </span>
+            )}
+            {boss.totalComponents > 0 && (
+              <span className="border border-black/70 bg-white text-black px-1 text-[8px] font-mono-num leading-tight">
+                PODS {boss.activeComponents}/{boss.totalComponents}
+              </span>
+            )}
+            {boss.activeMinions > 0 && (
+              <span className="border border-black/70 bg-white text-black px-1 text-[8px] font-mono-num leading-tight">
+                DRONES {boss.activeMinions}
+              </span>
+            )}
+            {boss.activeDecoys > 0 && (
+              <span className="border border-black/70 bg-white text-black px-1 text-[8px] font-mono-num leading-tight">
+                DECOYS {boss.activeDecoys}
               </span>
             )}
           </div>
-          <span className="text-[10px] sm:text-[11px] font-bold tracking-tight truncate">
-            {oppChar.name}
-            <span className="font-normal opacity-65"> ({oppChar.subtitle})</span> · AI
-          </span>
+          {(boss.calloutActive || boss.phaseBannerActive) && (
+            <div
+              className={`mt-1 px-1.5 py-0.5 text-center font-mono-num text-[9px] font-bold uppercase tracking-wide ${
+                boss.warningActive || boss.phaseBannerActive
+                  ? 'bg-black text-white'
+                  : 'border border-black bg-white text-black'
+              }`}
+            >
+              {boss.phaseBannerActive ? `PHASE ${boss.phase} UNLEASHED` : boss.callout}
+            </div>
+          )}
         </div>
-        <MeterBar
-          value={hud.opponent.hp}
-          max={hud.opponent.maxHp}
-          trailValue={oppTrail}
-          lowWarning={oppLow}
-          heightClass="h-2.5 sm:h-3"
-        />
-        <div className="flex items-center justify-between gap-1.5 mt-1">
-          <span className="font-mono-num text-[9px] sm:text-[10px] leading-none shrink-0">
-            {Math.floor(hud.opponent.ink)}
-          </span>
-          <div className="flex-1 min-w-0">
-            <MeterBar value={hud.opponent.ink} max={hud.opponent.maxInk} heightClass="h-1.5" hatched />
+      ) : (
+        <div
+          className={`flex-1 min-w-0 max-w-[215px] px-1.5 sm:px-2 py-1 sm:py-1.5 border-2 border-black transition-transform ${
+            oppHurt ? 'bg-black text-white animate-ink-shake' : 'bg-white/92 text-black'
+          }`}
+          style={{ boxShadow: oppLow && !oppHurt ? '3px 3px 0px #000000' : '2px 2px 0px #000000' }}
+        >
+          <div className="flex items-baseline justify-between gap-1 mb-0.5">
+            <div className="flex items-center gap-1 shrink-0">
+              <span className="font-mono-num text-[10px] sm:text-[11px] font-bold">
+                {hud.opponent.hp}/{hud.opponent.maxHp}
+              </span>
+              {oppLow && (
+                <span className="px-1 border border-black bg-black text-white font-mono-num text-[8px] font-bold leading-tight animate-pulse">
+                  LOW
+                </span>
+              )}
+            </div>
+            <span className="text-[10px] sm:text-[11px] font-bold tracking-tight truncate">
+              {oppChar.name}
+              <span className="font-normal opacity-65"> ({oppChar.subtitle})</span> · AI
+            </span>
           </div>
-        </div>
-        <div className="flex items-center justify-between gap-1.5 mt-0.5">
-          <span className="font-mono-num text-[8px] sm:text-[9px] leading-none shrink-0">
-            {hud.opponent.ultimateCharge}% ULT
-          </span>
-          <div className="flex-1 min-w-0">
-            <div className="w-full h-1 border border-black bg-white overflow-hidden">
-              <div
-                className="h-full bg-black origin-left transition-transform duration-100"
-                style={{ transform: `scaleX(${Math.max(0, Math.min(1, hud.opponent.ultimateCharge / 100))})` }}
-              />
+          <MeterBar
+            value={hud.opponent.hp}
+            max={hud.opponent.maxHp}
+            trailValue={oppTrail}
+            lowWarning={oppLow}
+            heightClass="h-2.5 sm:h-3"
+          />
+          <div className="flex items-center justify-between gap-1.5 mt-1">
+            <span className="font-mono-num text-[9px] sm:text-[10px] leading-none shrink-0">
+              {Math.floor(hud.opponent.ink)}
+            </span>
+            <div className="flex-1 min-w-0">
+              <MeterBar value={hud.opponent.ink} max={hud.opponent.maxInk} heightClass="h-1.5" hatched />
             </div>
           </div>
-        </div>
-        {hud.opponent.activeStatuses.length > 0 && (
-          <div className="flex justify-end gap-1 mt-1 flex-wrap">
-            {hud.opponent.activeStatuses.map((st) => (
-              <span key={st} className="bg-black text-white px-1 text-[8px] font-mono-num font-bold leading-tight">
-                {st}
-              </span>
-            ))}
+          <div className="flex items-center justify-between gap-1.5 mt-0.5">
+            <span className="font-mono-num text-[8px] sm:text-[9px] leading-none shrink-0">
+              {hud.opponent.ultimateCharge}% ULT
+            </span>
+            <div className="flex-1 min-w-0">
+              <div className="w-full h-1 border border-black bg-white overflow-hidden">
+                <div
+                  className="h-full bg-black origin-left transition-transform duration-100"
+                  style={{ transform: `scaleX(${Math.max(0, Math.min(1, hud.opponent.ultimateCharge / 100))})` }}
+                />
+              </div>
+            </div>
           </div>
-        )}
-      </div>
+          {hud.opponent.activeStatuses.length > 0 && (
+            <div className="flex justify-end gap-1 mt-1 flex-wrap">
+              {hud.opponent.activeStatuses.map((st) => (
+                <span key={st} className="bg-black text-white px-1 text-[8px] font-mono-num font-bold leading-tight">
+                  {st}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 };

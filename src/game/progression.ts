@@ -223,6 +223,54 @@ export const COSMETICS: Record<CosmeticId, CosmeticDef> = {
     unlockSource: 'Win 2 Tournaments',
     renderStyle: 'banner',
   },
+  boss_titan_plate: {
+    id: 'boss_titan_plate',
+    name: 'Titan Pauldrons',
+    category: 'body',
+    desc: 'Carved stone crest earned by defeating The Hollow Titan on Hard.',
+    unlockSource: 'Hollow Titan (Hard)',
+    renderStyle: 'armor',
+  },
+  boss_crown_hollow: {
+    id: 'boss_crown_hollow',
+    name: 'Hollow Diadem',
+    category: 'head',
+    desc: 'Rare cracked monolith crown from The Hollow Titan on Nightmare.',
+    unlockSource: 'Hollow Titan (Nightmare)',
+    renderStyle: 'crown',
+  },
+  boss_wraith_veil: {
+    id: 'boss_wraith_veil',
+    name: 'Wraith Shroud',
+    category: 'back',
+    desc: 'Fragmented ink cape earned by defeating The Ink Wraith on Hard.',
+    unlockSource: 'Ink Wraith (Hard)',
+    renderStyle: 'cloak',
+  },
+  boss_wings_wraith: {
+    id: 'boss_wings_wraith',
+    name: 'Phantom Pinions',
+    category: 'back',
+    desc: 'Rare spectral ink wings from The Ink Wraith on Nightmare.',
+    unlockSource: 'Ink Wraith (Nightmare)',
+    renderStyle: 'wings',
+  },
+  boss_devourer_gear: {
+    id: 'boss_devourer_gear',
+    name: 'Foundry Cog',
+    category: 'back',
+    desc: 'Heavy riveted emblem earned by defeating The Iron Devourer on Hard.',
+    unlockSource: 'Iron Devourer (Hard)',
+    renderStyle: 'gears',
+  },
+  boss_halo_iron: {
+    id: 'boss_halo_iron',
+    name: 'Overload Halo',
+    category: 'head',
+    desc: 'Rare spiked industrial halo from The Iron Devourer on Nightmare.',
+    unlockSource: 'Iron Devourer (Nightmare)',
+    renderStyle: 'halo',
+  },
   ...EXTRA_COSMETICS_BY_ID,
 };
 
@@ -236,10 +284,21 @@ export function getHeroCosmetics(cid: CharacterId, unlockedIds: CosmeticId[] = [
   const heroList = HERO_COSMETICS_LIST[cid] || [];
   const out: CosmeticDef[] = [COSMETICS.none, COSMETICS.halo_crest, ...heroList];
   const seen = new Set(out.map((c) => c.id));
-  for (const tId of ['tournament_laurel', 'tournament_crown', 'tournament_banner']) {
-    if (unlockedIds.includes(tId) && COSMETICS[tId] && !seen.has(tId)) {
-      out.push(COSMETICS[tId]);
-      seen.add(tId);
+  const sharedExclusiveIds = [
+    'tournament_laurel',
+    'tournament_crown',
+    'tournament_banner',
+    'boss_titan_plate',
+    'boss_crown_hollow',
+    'boss_wraith_veil',
+    'boss_wings_wraith',
+    'boss_devourer_gear',
+    'boss_halo_iron',
+  ];
+  for (const eId of sharedExclusiveIds) {
+    if (unlockedIds.includes(eId) && COSMETICS[eId] && !seen.has(eId)) {
+      out.push(COSMETICS[eId]);
+      seen.add(eId);
     }
   }
   for (const id of unlockedIds) {

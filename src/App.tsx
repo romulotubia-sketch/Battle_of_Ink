@@ -7,9 +7,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { ArenaSelectScreen } from './components/ArenaSelectScreen';
 import { AudioSettingsModal } from './components/AudioSettingsModal';
 import { BattlefieldHUD } from './components/BattlefieldHUD';
+import { BossSelectScreen } from './components/BossSelectScreen';
 import { DrawingCanvas } from './components/DrawingCanvas';
 import {
   CountdownOverlay,
+  MatchBossInfo,
   MatchResultOverlay,
   MatchTournamentInfo,
   PauseOverlay,
@@ -22,6 +24,17 @@ import { TournamentScreen } from './components/TournamentScreen';
 import { VirtualJoystick } from './components/VirtualJoystick';
 import { ArenaId, getArenaDef } from './game/arenas';
 import { AudioSettings, DEFAULT_AUDIO_SETTINGS } from './game/audio';
+import {
+  BossDifficulty,
+  BossId,
+  BossSaveData,
+  countBossDefeats,
+  equipBossTitle,
+  getBossDef,
+  loadBossSave,
+  recordBossVictory,
+  saveBossSave,
+} from './game/bosses';
 import { CHARACTERS, IMPLEMENTED_CHARACTER_LIST } from './game/characters';
 import { GameEngine } from './game/engine';
 import {
@@ -101,6 +114,18 @@ export default function App() {
   } | null>(null);
   const [isTournamentBout, setIsTournamentBout] = useState(false);
   const [tournamentResultInfo, setTournamentResultInfo] = useState<MatchTournamentInfo | null>(null);
+  const [showBossSelect, setShowBossSelect] = useState(false);
+  const [bossSave, setBossSave] = useState<BossSaveData>(() => loadBossSave());
+  const bossSaveRef = useRef<BossSaveData>(bossSave);
+  bossSaveRef.current = bossSave;
+  const [selectedBoss, setSelectedBoss] = useState<BossId>('hollow_titan');
+  const [selectedBossDifficulty, setSelectedBossDifficulty] = useState<BossDifficulty>('normal');
+  const activeBossMatchRef = useRef<{
+    bossId: BossId;
+    difficulty: BossDifficulty;
+  } | null>(null);
+  const [isBossBout, setIsBossBout] = useState(false);
+  const [bossResultInfo, setBossResultInfo] = useState<MatchBossInfo | null>(null);
   const [showAudioSettings, setShowAudioSettings] = useState(false);
   const [audioSettings, setAudioSettings] = useState<AudioSettings>(DEFAULT_AUDIO_SETTINGS);
   const [progression, setProgression] = useState<SaveDataV1>(() => loadProgression());
@@ -219,9 +244,11 @@ export default function App() {
       let finalSummary = summary;
 
       const activeBout = activeTournamentMatchRef.current;
+      const activeBossBout = activeBossMatchRef.current;
       if (activeBout) {
         // Consume immediately so a tournament match result or reward can never be recorded twice
         activeTournamentMatchRef.current = null;
+        setBossResultInfo(null);
         const { updatedSave, rewardGrant } = resolvePlayerTournamentMatch(
           tournamentSaveRef.current,
           metrics.won,
@@ -256,8 +283,59 @@ export default function App() {
           notes: rewardGrant.notes,
           currencyGained: rewardGrant.currencyGained,
         });
+      } else if (activeBossBout) {
+        // Consume immediately so boss first-clear rewards can never be claimed twice
+        activeBossMatchRef.current = null;
+        setTournamentResultInfo(null);
+        const bDef = getBossDef(activeBossBout.bossId);
+        const phaseReached = engine.activeBoss?.phase ?? 1;
+        if (metrics.won) {
+          const { updatedSave, rewardGrant } = recordBossVictory(
+            bossSaveRef.current,
+            activeBossBout.bossId,
+            activeBossBout.difficulty,
+            metrics.duration
+          );
+          bossSaveRef.current = updatedSave;
+          setBossSave(updatedSave);
+          if (rewardGrant.masteryXpGained > 0 || rewardGrant.unlockedCosmetics.length > 0) {
+            const bonusRes = grantTournamentRewardsToProgression(
+              finalProg,
+              playerCharId,
+              rewardGrant.masteryXpGained,
+              rewardGrant.unlockedCosmetics as CosmeticId[]
+            );
+            finalProg = bonusRes.updated;
+            finalSummary = {
+              ...finalSummary,
+              newLevel: bonusRes.newLevel,
+              leveledUp: finalSummary.leveledUp || bonusRes.leveledUp,
+              unlockedRewards: Array.from(
+                new Set([...finalSummary.unlockedRewards, ...bonusRes.unlockedRewards])
+              ),
+            };
+          }
+          setBossResultInfo({
+            bossName: bDef.name,
+            difficulty: activeBossBout.difficulty,
+            phaseReached,
+            alreadyClaimed: rewardGrant.alreadyClaimed,
+            notes: rewardGrant.notes,
+            currencyGained: rewardGrant.currencyGained,
+          });
+        } else {
+          setBossResultInfo({
+            bossName: bDef.name,
+            difficulty: activeBossBout.difficulty,
+            phaseReached,
+            alreadyClaimed: false,
+            notes: [`Reached Phase ${phaseReached}. Study its pattern and strike the opening.`],
+            currencyGained: 0,
+          });
+        }
       } else {
         setTournamentResultInfo(null);
+        setBossResultInfo(null);
       }
 
       progressionRef.current = finalProg;
@@ -340,6 +418,8 @@ export default function App() {
           setShowArenaSelect(false);
         } else if (showTournament && engine.phase === 'TITLE') {
           setShowTournament(false);
+        } else if (showBossSelect && engine.phase === 'TITLE') {
+          setShowBossSelect(false);
         } else if (menuView !== 'home' && engine.phase === 'TITLE') {
           setMenuView('home');
         } else {
@@ -354,7 +434,7 @@ export default function App() {
       }
 
       if (engine.phase === 'TITLE' && (e.code === 'Enter' || e.code === 'Space')) {
-        if (mode === 'offline_ai' && !showTournament && !showArenaSelect) {
+        if (mode === 'offline_ai' && !showTournament && !showBossSelect && !showArenaSelect) {
           if (menuView === 'home') {
             e.preventDefault();
             setMenuView('choose_character');
@@ -426,6 +506,7 @@ export default function App() {
     selectedChar,
     showArenaSelect,
     showAudioSettings,
+    showBossSelect,
     showGuide,
     showTournament,
     syncPlayerMove,
@@ -470,14 +551,63 @@ export default function App() {
     );
   };
 
+  const handleStartBossMatch = (bossIdOverride?: BossId, diffOverride?: BossDifficulty) => {
+    const engine = engineRef.current;
+    if (!engine || engine.phase === 'COUNTDOWN') return;
+    const bid = bossIdOverride ?? selectedBoss;
+    const bDiff = diffOverride ?? selectedBossDifficulty;
+    activeTournamentMatchRef.current = null;
+    activeBossMatchRef.current = { bossId: bid, difficulty: bDiff };
+    setIsTournamentBout(false);
+    setIsBossBout(true);
+    setTournamentResultInfo(null);
+    setBossResultInfo(null);
+    setRewardSummary(null);
+    setShowBossSelect(false);
+    setShowTournament(false);
+    setMenuView('home');
+    const updatedBossSave: BossSaveData = { ...bossSaveRef.current, lastHero: selectedChar };
+    bossSaveRef.current = updatedBossSave;
+    setBossSave(updatedBossSave);
+    saveBossSave(updatedBossSave);
+    engine.startBossMatch(
+      selectedChar,
+      bid,
+      bDiff,
+      progressionRef.current.characters[selectedChar].equipped
+    );
+  };
+
+  const handleEquipBossTitle = (title: string | null) => {
+    const nextSave = equipBossTitle(bossSaveRef.current, title);
+    bossSaveRef.current = nextSave;
+    setBossSave(nextSave);
+  };
+
+  const handleExitToBosses = () => {
+    activeBossMatchRef.current = null;
+    setIsBossBout(false);
+    setBossResultInfo(null);
+    setMenuView('home');
+    engineRef.current?.returnToTitle();
+    setShowBossSelect(true);
+  };
+
   const handleRematch = () => {
     const engine = engineRef.current;
     if (!engine || engine.phase === 'COUNTDOWN') return;
+    if (isBossBout) {
+      handleStartBossMatch();
+      return;
+    }
     const pChar = hud.player.characterId;
     const oChar = hud.opponent.characterId;
     activeTournamentMatchRef.current = null;
+    activeBossMatchRef.current = null;
     setIsTournamentBout(false);
+    setIsBossBout(false);
     setTournamentResultInfo(null);
+    setBossResultInfo(null);
     setRewardSummary(null);
     engine.startMatch(
       pChar,
@@ -671,6 +801,8 @@ export default function App() {
             onOpenPlay={() => setMenuView('choose_character')}
             onOpenTournament={() => setShowTournament(true)}
             hasActiveTournament={tournamentSave.currentRun?.status === 'active'}
+            onOpenBosses={() => setShowBossSelect(true)}
+            bossProgress={countBossDefeats(bossSave)}
             onOpenAllCharacters={() => setMenuView('all_characters')}
             onOpenAudioSettings={() => setShowAudioSettings(true)}
             muted={audioSettings.muted}
@@ -875,6 +1007,7 @@ export default function App() {
       {hud.phase === 'PAUSED' && (
         <PauseOverlay
           isTournament={isTournamentBout}
+          isBoss={isBossBout}
           onResume={() => {
             engineRef.current?.audio.playButtonClick();
             engineRef.current?.togglePause();
@@ -887,6 +1020,8 @@ export default function App() {
             engineRef.current?.audio.playButtonClick();
             if (isTournamentBout) {
               handleExitToBracket();
+            } else if (isBossBout) {
+              handleExitToBosses();
             } else {
               setMenuView('home');
               engineRef.current?.returnToTitle();
@@ -900,6 +1035,7 @@ export default function App() {
           hud={hud}
           rewardSummary={rewardSummary}
           tournamentInfo={tournamentResultInfo}
+          bossInfo={bossResultInfo}
           onTournamentNext={() => {
             engineRef.current?.audio.playButtonClick();
             startCurrentTournamentBout();
@@ -908,6 +1044,14 @@ export default function App() {
             engineRef.current?.audio.playButtonClick();
             handleExitToBracket();
           }}
+          onBossRetry={() => {
+            engineRef.current?.audio.playButtonClick();
+            handleStartBossMatch();
+          }}
+          onBossSelect={() => {
+            engineRef.current?.audio.playButtonClick();
+            handleExitToBosses();
+          }}
           onRematch={() => {
             engineRef.current?.audio.playButtonClick();
             handleRematch();
@@ -915,15 +1059,18 @@ export default function App() {
           onMenu={() => {
             engineRef.current?.audio.playButtonClick();
             activeTournamentMatchRef.current = null;
+            activeBossMatchRef.current = null;
             setIsTournamentBout(false);
+            setIsBossBout(false);
             setTournamentResultInfo(null);
+            setBossResultInfo(null);
             setMenuView('home');
             engineRef.current?.returnToTitle();
           }}
         />
       )}
 
-      {isTitle && menuView !== 'home' && !showTournament && (
+      {isTitle && menuView !== 'home' && !showTournament && !showBossSelect && (
         <RosterPage
           variant={menuView === 'choose_character' ? 'choose' : 'browse'}
           selectedChar={selectedChar}
@@ -974,6 +1121,29 @@ export default function App() {
           onReplayTournament={handleReplayTournament}
           onEquipTitle={handleEquipTournamentTitle}
           onBack={() => setShowTournament(false)}
+          onUiSound={(kind) => {
+            const a = engineRef.current?.audio;
+            if (!a) return;
+            if (kind === 'char') a.playCharacterSelect();
+            else if (kind === 'select') a.playButtonSelect();
+            else a.playButtonClick();
+          }}
+        />
+      )}
+
+      {isTitle && showBossSelect && (
+        <BossSelectScreen
+          bossSave={bossSave}
+          progression={progression}
+          selectedBoss={selectedBoss}
+          onSelectBoss={setSelectedBoss}
+          selectedDifficulty={selectedBossDifficulty}
+          onSelectDifficulty={setSelectedBossDifficulty}
+          selectedHero={selectedChar}
+          onSelectHero={setSelectedChar}
+          onEquipTitle={handleEquipBossTitle}
+          onStartBattle={() => handleStartBossMatch()}
+          onBack={() => setShowBossSelect(false)}
           onUiSound={(kind) => {
             const a = engineRef.current?.audio;
             if (!a) return;

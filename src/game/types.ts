@@ -894,6 +894,29 @@ export interface HudSkillSnapshot {
   planned?: boolean;
 }
 
+export interface BossHudSnapshot {
+  bossId: 'hollow_titan' | 'ink_wraith' | 'iron_devourer';
+  name: string;
+  role: string;
+  difficulty: 'normal' | 'hard' | 'nightmare';
+  phase: 1 | 2 | 3;
+  phaseThresholds: [number, number];
+  hp: number;
+  maxHp: number;
+  armorActive: boolean;
+  weakPointExposed: boolean;
+  staggered: boolean;
+  vanished: boolean;
+  activeComponents: number;
+  totalComponents: number;
+  activeMinions: number;
+  activeDecoys: number;
+  callout: string;
+  calloutActive: boolean;
+  phaseBannerActive: boolean;
+  warningActive: boolean;
+}
+
 export interface HudSnapshot {
   phase: GamePhase;
   player: {
@@ -932,6 +955,7 @@ export interface HudSnapshot {
     ultimateCharge: number;
     activeStatuses: string[];
   };
+  boss?: BossHudSnapshot | null;
   stats: MatchStats;
   matchTime: number;
   lastEvent: string;

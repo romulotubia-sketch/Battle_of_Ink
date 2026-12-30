@@ -50,7 +50,14 @@ export type SoundId =
   | 'ultimate_guardian'
   | 'ultimate_assassin'
   | 'ultimate_elementalist'
-  | 'ultimate_arcanist';
+  | 'ultimate_arcanist'
+  // Boss Battle
+  | 'boss_warning'
+  | 'boss_attack'
+  | 'boss_impact'
+  | 'boss_phase'
+  | 'boss_weakpoint'
+  | 'boss_minion';
 
 export interface SoundSpec {
   id: SoundId;
@@ -146,6 +153,13 @@ export const SOUND_REGISTRY: Record<SoundId, SoundSpec> = {
   ultimate_assassin: { id: 'ultimate_assassin', category: 'abilities', priority: 4, minIntervalMs: 250, baseVolume: 0.94, pitchJitter: 0, description: 'Shadow Assault / Eclipse Flurry ultimate' },
   ultimate_elementalist: { id: 'ultimate_elementalist', category: 'abilities', priority: 4, minIntervalMs: 250, baseVolume: 0.96, pitchJitter: 0, description: 'Elemental Storm / Tempest Ring ultimate' },
   ultimate_arcanist: { id: 'ultimate_arcanist', category: 'abilities', priority: 4, minIntervalMs: 250, baseVolume: 0.96, pitchJitter: 0, description: 'Void Singularity / Arcane Cataclysm ultimate' },
+  // Boss Battle
+  boss_warning: { id: 'boss_warning', category: 'combat', priority: 4, minIntervalMs: 350, baseVolume: 0.85, pitchJitter: 0.02, description: 'Boss attack telegraph warning' },
+  boss_attack: { id: 'boss_attack', category: 'combat', priority: 3, minIntervalMs: 90, baseVolume: 0.8, pitchJitter: 0.06, description: 'Boss signature attack launch' },
+  boss_impact: { id: 'boss_impact', category: 'combat', priority: 4, minIntervalMs: 160, baseVolume: 0.95, pitchJitter: 0.04, description: 'Boss heavy shockwave/slam impact' },
+  boss_phase: { id: 'boss_phase', category: 'abilities', priority: 4, minIntervalMs: 500, baseVolume: 0.96, pitchJitter: 0, description: 'Boss phase transition roar' },
+  boss_weakpoint: { id: 'boss_weakpoint', category: 'combat', priority: 4, minIntervalMs: 180, baseVolume: 0.88, pitchJitter: 0.04, description: 'Boss weak-point or component break' },
+  boss_minion: { id: 'boss_minion', category: 'abilities', priority: 3, minIntervalMs: 220, baseVolume: 0.72, pitchJitter: 0.05, description: 'Boss minion/decoy summon' },
 };
 
 const MAX_ACTIVE_VOICES = 14;
@@ -1072,6 +1086,75 @@ export class InkAudio {
       );
     });
     this.trackVoice(0.5);
+  }
+
+  public playBossWarning(): void {
+    const spec = this.canPlay('boss_warning');
+    const ctx = spec ? this.ensureContext() : null;
+    if (!ctx || !spec) return;
+    const j = this.jitter(spec);
+    this.tone(ctx, 'sawtooth', 148 * j, 196 * j, 0.22, this.effectiveVol(spec, 0.14));
+    this.tone(ctx, 'triangle', 296 * j, 222 * j, 0.2, this.effectiveVol(spec, 0.11), 0.09);
+    this.trackVoice(0.3);
+  }
+
+  public playBossAttack(heavy = false): void {
+    const spec = this.canPlay('boss_attack');
+    const ctx = spec ? this.ensureContext() : null;
+    if (!ctx || !spec) return;
+    const j = this.jitter(spec);
+    if (heavy) {
+      this.tone(ctx, 'sawtooth', 120 * j, 58 * j, 0.24, this.effectiveVol(spec, 0.2));
+      this.noiseBurst(ctx, 'lowpass', 520 * j, 180, 1.1, 0.14, this.effectiveVol(spec, 0.15));
+    } else {
+      this.tone(ctx, 'square', 210 * j, 118 * j, 0.1, this.effectiveVol(spec, 0.1));
+      this.noiseBurst(ctx, 'bandpass', 1050 * j, 620, 2.0, 0.06, this.effectiveVol(spec, 0.1));
+    }
+    this.trackVoice(heavy ? 0.26 : 0.12);
+  }
+
+  public playBossImpact(): void {
+    const spec = this.canPlay('boss_impact');
+    const ctx = spec ? this.ensureContext() : null;
+    if (!ctx || !spec) return;
+    const j = this.jitter(spec);
+    this.tone(ctx, 'sawtooth', 92 * j, 34 * j, 0.38, this.effectiveVol(spec, 0.28));
+    this.tone(ctx, 'sine', 64 * j, 28 * j, 0.42, this.effectiveVol(spec, 0.26));
+    this.noiseBurst(ctx, 'lowpass', 380 * j, 110, 0.9, 0.24, this.effectiveVol(spec, 0.22));
+    this.trackVoice(0.42);
+  }
+
+  public playBossPhase(): void {
+    const spec = this.canPlay('boss_phase');
+    const ctx = spec ? this.ensureContext() : null;
+    if (!ctx || !spec) return;
+    this.duckMusicTemporarily(900, 0.3);
+    [98, 123, 147, 196].forEach((f, idx) => {
+      this.tone(ctx, idx === 0 ? 'sawtooth' : 'triangle', f, f * 0.78, 0.46, this.effectiveVol(spec, 0.18), idx * 0.06);
+    });
+    this.noiseBurst(ctx, 'lowpass', 480, 140, 1.0, 0.32, this.effectiveVol(spec, 0.16), 0.05);
+    this.trackVoice(0.6);
+  }
+
+  public playBossWeakPoint(): void {
+    const spec = this.canPlay('boss_weakpoint');
+    const ctx = spec ? this.ensureContext() : null;
+    if (!ctx || !spec) return;
+    const j = this.jitter(spec);
+    this.tone(ctx, 'triangle', 587 * j, 880 * j, 0.16, this.effectiveVol(spec, 0.18));
+    this.tone(ctx, 'sine', 880 * j, 1175 * j, 0.2, this.effectiveVol(spec, 0.15), 0.05);
+    this.noiseBurst(ctx, 'bandpass', 1550 * j, 980, 2.4, 0.09, this.effectiveVol(spec, 0.12));
+    this.trackVoice(0.24);
+  }
+
+  public playBossMinion(): void {
+    const spec = this.canPlay('boss_minion');
+    const ctx = spec ? this.ensureContext() : null;
+    if (!ctx || !spec) return;
+    const j = this.jitter(spec);
+    this.tone(ctx, 'triangle', 260 * j, 390 * j, 0.14, this.effectiveVol(spec, 0.13));
+    this.tone(ctx, 'sine', 390 * j, 520 * j, 0.12, this.effectiveVol(spec, 0.1), 0.04);
+    this.trackVoice(0.18);
   }
 
   /** Helper returning structured audit metadata of every sound ID and asset backing */

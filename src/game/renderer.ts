@@ -4,6 +4,13 @@ import {
   ARENA_Z_MIN,
 } from './characters';
 import { ArenaDef, getArenaDef } from './arenas';
+import {
+  BossComponentEntity,
+  BossDecoyEntity,
+  BossHazardEntity,
+  BossMinionEntity,
+  BossRuntimeState,
+} from './bosses';
 import { GameEngine } from './engine';
 import { ARENA_OBSTACLES, ArenaObstacle, getGroundHeightAt } from './obstacles';
 import { COSMETICS } from './progression';
@@ -4832,7 +4839,35 @@ export function renderBattlefield(
   const pSupport = getGroundHeightAt(engine.player.pos.x, engine.player.pos.z, engine.player.pos.y, 0.65);
   const oSupport = getGroundHeightAt(engine.opponent.pos.x, engine.opponent.pos.z, engine.opponent.pos.y, 0.65);
   drawShadowEllipse(ctx, cam, engine.player.pos.x, engine.player.pos.z, 0.82, engine.player.pos.y - pSupport, pSupport);
-  drawShadowEllipse(ctx, cam, engine.opponent.pos.x, engine.opponent.pos.z, 0.82, engine.opponent.pos.y - oSupport, oSupport);
+  if (engine.activeBoss) {
+    if (!engine.activeBoss.vanished) {
+      const bRad =
+        engine.activeBoss.bossId === 'hollow_titan'
+          ? 1.75
+          : engine.activeBoss.bossId === 'iron_devourer'
+          ? 1.68
+          : 1.05;
+      drawShadowEllipse(
+        ctx,
+        cam,
+        engine.opponent.pos.x,
+        engine.opponent.pos.z,
+        bRad,
+        engine.opponent.pos.y - oSupport,
+        oSupport
+      );
+    }
+    for (const m of engine.activeBoss.minions) {
+      drawShadowEllipse(ctx, cam, m.pos.x, m.pos.z, 0.48, m.pos.y);
+    }
+    for (const c of engine.activeBoss.components) {
+      if (c.destroyed) continue;
+      drawShadowEllipse(ctx, cam, c.pos.x, c.pos.z, 0.56, c.pos.y);
+    }
+    // Intentionally NO dark ground shadow under Ink Wraith decoys (clear visual tell!)
+  } else {
+    drawShadowEllipse(ctx, cam, engine.opponent.pos.x, engine.opponent.pos.z, 0.82, engine.opponent.pos.y - oSupport, oSupport);
+  }
   for (const p of engine.projectiles) {
     drawShadowEllipse(ctx, cam, p.pos.x, p.pos.z, Math.min(1.85, p.hitRadius * 0.72), p.pos.y);
   }
@@ -4919,6 +4954,9 @@ export function renderBattlefield(
   }
   for (const fg of engine.falseGrounds) {
     drawFalseGround(ctx, cam, fg);
+  }
+  if (engine.activeBoss) {
+    drawBossHazards(ctx, cam, engine.activeBoss.hazards, engine.matchTime);
   }
   for (const fi of engine.falseIndicators) {
     drawFalseIndicator(ctx, cam, fi);
@@ -5044,11 +5082,46 @@ export function renderBattlefield(
   );
   items.push({ depth: pDepth, draw: () => drawStickFighter(ctx, cam, engine.player, 1, undefined, engine.opponent.pos) });
 
-  const oDepth = dot3(
-    { x: engine.opponent.pos.x - cam.pos.x, y: engine.opponent.pos.y - cam.pos.y, z: engine.opponent.pos.z - cam.pos.z },
-    cam.forward
-  );
-  items.push({ depth: oDepth, draw: () => drawStickFighter(ctx, cam, engine.opponent, 1, undefined, engine.player.pos) });
+  if (engine.activeBoss) {
+    const activeBoss = engine.activeBoss;
+    for (const dec of activeBoss.decoys) {
+      const dd = dot3(
+        { x: dec.pos.x - cam.pos.x, y: dec.pos.y - cam.pos.y, z: dec.pos.z - cam.pos.z },
+        cam.forward
+      );
+      items.push({ depth: dd, draw: () => drawBossDecoy(ctx, cam, dec, engine.matchTime) });
+    }
+    for (const comp of activeBoss.components) {
+      if (comp.destroyed) continue;
+      const cd = dot3(
+        { x: comp.pos.x - cam.pos.x, y: comp.pos.y - cam.pos.y, z: comp.pos.z - cam.pos.z },
+        cam.forward
+      );
+      items.push({ depth: cd, draw: () => drawBossComponent(ctx, cam, comp, engine.matchTime) });
+    }
+    for (const mn of activeBoss.minions) {
+      const md = dot3(
+        { x: mn.pos.x - cam.pos.x, y: mn.pos.y - cam.pos.y, z: mn.pos.z - cam.pos.z },
+        cam.forward
+      );
+      items.push({ depth: md, draw: () => drawBossMinion(ctx, cam, mn, engine.matchTime) });
+    }
+    const oDepth = dot3(
+      { x: engine.opponent.pos.x - cam.pos.x, y: engine.opponent.pos.y - cam.pos.y, z: engine.opponent.pos.z - cam.pos.z },
+      cam.forward
+    );
+    items.push({
+      depth: oDepth,
+      draw: () =>
+        drawBossEntity(ctx, cam, activeBoss, engine.opponent, engine.player.pos, engine.matchTime),
+    });
+  } else {
+    const oDepth = dot3(
+      { x: engine.opponent.pos.x - cam.pos.x, y: engine.opponent.pos.y - cam.pos.y, z: engine.opponent.pos.z - cam.pos.z },
+      cam.forward
+    );
+    items.push({ depth: oDepth, draw: () => drawStickFighter(ctx, cam, engine.opponent, 1, undefined, engine.player.pos) });
+  }
 
   if (engine.playerDrawingPreview) {
     const a = getInAirDrawingAnchor(engine.player, engine.opponent);
@@ -5202,4 +5275,687 @@ export function renderBattlefield(
   ctx.strokeStyle = '#000000';
   ctx.lineWidth = 1;
   ctx.strokeRect(5.5, 5.5, width - 11, height - 11);
+}
+
+// =========================================================================
+// BOSS BATTLE MONOCHROME SKETCHBOOK RENDERERS
+// =========================================================================
+
+function drawGroundRing3D(
+  ctx: CanvasRenderingContext2D,
+  cam: CameraBasis,
+  cx: number,
+  cz: number,
+  radius: number,
+  yOffset: number,
+  segments = 32
+): void {
+  let started = false;
+  ctx.beginPath();
+  for (let i = 0; i <= segments; i++) {
+    const a = (i / segments) * Math.PI * 2;
+    const p = project(cam, { x: cx + Math.cos(a) * radius, y: yOffset, z: cz + Math.sin(a) * radius });
+    if (!p) continue;
+    if (!started) {
+      ctx.moveTo(p.x, p.y);
+      started = true;
+    } else {
+      ctx.lineTo(p.x, p.y);
+    }
+  }
+  if (started) ctx.stroke();
+}
+
+function drawBossHazards(
+  ctx: CanvasRenderingContext2D,
+  cam: CameraBasis,
+  hazards: BossHazardEntity[],
+  time: number
+): void {
+  for (const h of hazards) {
+    ctx.save();
+    if (h.kind === 'rupture') {
+      if (!h.detonated) {
+        const prog =
+          h.telegraphMax > 0 ? Math.max(0, Math.min(1, 1 - h.telegraphLeft / h.telegraphMax)) : 1;
+        ctx.strokeStyle = 'rgba(0,0,0,0.85)';
+        ctx.lineWidth = 2.1;
+        ctx.setLineDash([7, 5]);
+        drawGroundRing3D(ctx, cam, h.x, h.z, h.maxRadius, 0.06, 28);
+        ctx.setLineDash([]);
+
+        ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+        ctx.lineWidth = 1.6;
+        drawGroundRing3D(ctx, cam, h.x, h.z, Math.max(0.25, h.maxRadius * prog), 0.07, 24);
+
+        const c = project(cam, { x: h.x, y: 0.09, z: h.z });
+        if (c) {
+          const tick = Math.max(6, c.scale * 0.45);
+          ctx.strokeStyle = '#000000';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.moveTo(c.x - tick, c.y);
+          ctx.lineTo(c.x + tick, c.y);
+          ctx.moveTo(c.x, c.y - tick * 0.55);
+          ctx.lineTo(c.x, c.y + tick * 0.55);
+          ctx.stroke();
+        }
+      } else {
+        const fade = Math.max(0, h.activeTimer / Math.max(0.01, h.maxActive));
+        ctx.globalAlpha = fade;
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 4.2;
+        drawGroundRing3D(ctx, cam, h.x, h.z, h.maxRadius, 0.14, 28);
+        ctx.lineWidth = 1.8;
+        drawGroundRing3D(ctx, cam, h.x, h.z, h.maxRadius * 0.65, 0.2, 20);
+        const spikeCount = 8;
+        for (let i = 0; i < spikeCount; i++) {
+          const a = (i / spikeCount) * Math.PI * 2 + 0.25;
+          const r = h.maxRadius * (0.35 + (i % 2) * 0.32);
+          const baseX = h.x + Math.cos(a) * r;
+          const baseZ = h.z + Math.sin(a) * r;
+          const tipH = (1.6 + (i % 3) * 0.55) * fade;
+          const p0 = project(cam, { x: baseX - 0.26, y: 0.04, z: baseZ });
+          const p1 = project(cam, { x: baseX + 0.26, y: 0.04, z: baseZ });
+          const pt = project(cam, { x: baseX + Math.cos(a) * 0.18, y: tipH, z: baseZ + Math.sin(a) * 0.18 });
+          if (p0 && p1 && pt) {
+            ctx.beginPath();
+            ctx.moveTo(p0.x, p0.y);
+            ctx.lineTo(pt.x, pt.y);
+            ctx.lineTo(p1.x, p1.y);
+            ctx.closePath();
+            ctx.fillStyle = '#ffffff';
+            ctx.fill();
+            ctx.lineWidth = 2.2;
+            ctx.strokeStyle = '#000000';
+            ctx.stroke();
+          }
+        }
+      }
+    } else if (h.kind === 'cataclysm') {
+      if (!h.detonated) {
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([6, 4]);
+        drawGroundRing3D(ctx, cam, h.x, h.z, 2.5 + Math.sin(time * 24) * 0.22, 0.1, 32);
+        ctx.setLineDash([]);
+      } else {
+        const fade = Math.max(0.22, 1 - h.radius / Math.max(1, h.maxRadius));
+        ctx.globalAlpha = fade;
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 5.5;
+        drawGroundRing3D(ctx, cam, h.x, h.z, h.radius, 0.24, 42);
+        ctx.strokeStyle = '#ffffff';
+        ctx.lineWidth = 2;
+        drawGroundRing3D(ctx, cam, h.x, h.z, h.radius, 0.28, 42);
+        ctx.strokeStyle = '#000000';
+        ctx.lineWidth = 1.6;
+        drawGroundRing3D(ctx, cam, h.x, h.z, Math.max(0.3, h.radius - 0.55), 0.1, 36);
+        ctx.lineWidth = 1.4;
+        for (let i = 0; i < 16; i++) {
+          const a = (i / 16) * Math.PI * 2 + (h.waveIndex ?? 0) * 0.2;
+          drawLine3D(
+            ctx,
+            cam,
+            { x: h.x + Math.cos(a) * Math.max(0.2, h.radius - 0.7), y: 0.08, z: h.z + Math.sin(a) * Math.max(0.2, h.radius - 0.7) },
+            { x: h.x + Math.cos(a) * (h.radius + 0.1), y: 0.42, z: h.z + Math.sin(a) * (h.radius + 0.1) }
+          );
+        }
+      }
+    } else if (h.kind === 'missile_mark') {
+      const prog =
+        h.telegraphMax > 0 ? Math.max(0, Math.min(1, 1 - h.telegraphLeft / h.telegraphMax)) : 1;
+      const r = h.maxRadius * (1.35 - prog * 0.45);
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([4, 4]);
+      drawGroundRing3D(ctx, cam, h.x, h.z, r, 0.08, 22);
+      ctx.setLineDash([]);
+      const c = project(cam, { x: h.x, y: 0.1, z: h.z });
+      if (c) {
+        const s = Math.max(7, r * c.scale * 0.65);
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(c.x - s, c.y);
+        ctx.lineTo(c.x - s * 0.35, c.y);
+        ctx.moveTo(c.x + s * 0.35, c.y);
+        ctx.lineTo(c.x + s, c.y);
+        ctx.moveTo(c.x, c.y - s * 0.5);
+        ctx.lineTo(c.x, c.y + s * 0.5);
+        ctx.stroke();
+        ctx.fillStyle = '#000000';
+        ctx.beginPath();
+        ctx.arc(c.x, c.y, 2.4, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (h.kind === 'overload_charge') {
+      const spin = time * 5.2;
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 2.4;
+      ctx.setLineDash([9, 5]);
+      drawGroundRing3D(ctx, cam, h.x, h.z, 2.8 + Math.sin(time * 16) * 0.35, 0.14, 30);
+      ctx.setLineDash([]);
+      ctx.lineWidth = 1.5;
+      drawGroundRing3D(ctx, cam, h.x, h.z, 4.1 - (spin % 1.8), 0.12, 26);
+    }
+    ctx.restore();
+  }
+}
+
+function drawBossDecoy(
+  ctx: CanvasRenderingContext2D,
+  cam: CameraBasis,
+  dec: BossDecoyEntity,
+  time: number
+): void {
+  const wobbleX = Math.sin(time * 18 + dec.jitterSeed * 7) * 0.09;
+  const hoverY = 0.35 + Math.sin(time * 4.5 + dec.jitterSeed * 5) * 0.14;
+  const base = project(cam, { x: dec.pos.x + wobbleX, y: hoverY, z: dec.pos.z });
+  const head = project(cam, { x: dec.pos.x + wobbleX, y: hoverY + 2.45, z: dec.pos.z });
+  if (!base || !head) return;
+
+  const h = Math.max(18, base.y - head.y);
+  const w = h * 0.44;
+  const fade = Math.max(0.28, Math.min(0.62, (dec.life / Math.max(0.1, dec.maxLife)) * 0.65));
+
+  ctx.save();
+  // Translucent dashed outline & NO solid inner diamond = clear decoy visual clue
+  ctx.globalAlpha = fade;
+  ctx.translate(base.x, base.y);
+  ctx.fillStyle = 'rgba(0,0,0,0.22)';
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = Math.max(1.2, h * 0.025);
+  ctx.setLineDash([4, 4]);
+
+  ctx.beginPath();
+  ctx.moveTo(0, -h);
+  ctx.lineTo(w * 0.68, -h * 0.66);
+  ctx.lineTo(w * 0.85, -h * 0.18);
+  ctx.lineTo(w * 0.4, 0);
+  ctx.lineTo(0, -h * 0.16);
+  ctx.lineTo(-w * 0.42, 0);
+  ctx.lineTo(-w * 0.85, -h * 0.22);
+  ctx.lineTo(-w * 0.65, -h * 0.68);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  ctx.ellipse(0, -h * 0.8, w * 0.34, h * 0.16, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = '#000000';
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+function drawBossMinion(
+  ctx: CanvasRenderingContext2D,
+  cam: CameraBasis,
+  mn: BossMinionEntity,
+  time: number
+): void {
+  const bob = Math.sin(time * 6 + mn.bobPhase) * 0.1;
+  const center = project(cam, { x: mn.pos.x, y: mn.pos.y + bob, z: mn.pos.z });
+  if (!center) return;
+  const r = Math.max(7, 0.44 * center.scale);
+
+  ctx.save();
+  ctx.translate(center.x, center.y);
+  const flash = mn.hitFlashTimer > 0;
+
+  const vane = Math.cos(time * 16 + mn.id) * r * 1.15;
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = Math.max(1.4, r * 0.14);
+  ctx.beginPath();
+  ctx.moveTo(0, -r * 0.9);
+  ctx.lineTo(0, -r * 1.45);
+  ctx.moveTo(-vane, -r * 1.45);
+  ctx.lineTo(vane, -r * 1.45);
+  ctx.stroke();
+
+  ctx.beginPath();
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    const vx = Math.cos(a) * r;
+    const vy = Math.sin(a) * r * 0.84;
+    if (i === 0) ctx.moveTo(vx, vy);
+    else ctx.lineTo(vx, vy);
+  }
+  ctx.closePath();
+  ctx.fillStyle = flash ? '#000000' : '#ffffff';
+  ctx.fill();
+  ctx.lineWidth = Math.max(1.6, r * 0.16);
+  ctx.strokeStyle = '#000000';
+  ctx.stroke();
+
+  ctx.fillStyle = flash ? '#ffffff' : '#000000';
+  ctx.fillRect(-r * 0.45, -r * 0.16, r * 0.9, Math.max(2, r * 0.3));
+
+  if (mn.hp < mn.maxHp) {
+    const bw = Math.max(18, r * 2.1);
+    const pct = Math.max(0, mn.hp / Math.max(1, mn.maxHp));
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 1;
+    ctx.fillRect(-bw / 2, -r * 2.05, bw, 4);
+    ctx.fillStyle = '#000000';
+    ctx.fillRect(-bw / 2, -r * 2.05, bw * pct, 4);
+    ctx.strokeRect(-bw / 2, -r * 2.05, bw, 4);
+  }
+  ctx.restore();
+}
+
+function drawBossComponent(
+  ctx: CanvasRenderingContext2D,
+  cam: CameraBasis,
+  comp: BossComponentEntity,
+  time: number
+): void {
+  const bob = Math.sin(time * 3.8 + comp.angleOffset) * 0.08;
+  const pt = project(cam, { x: comp.pos.x, y: comp.pos.y + bob, z: comp.pos.z });
+  if (!pt) return;
+  const r = Math.max(9, comp.radius * pt.scale * 0.92);
+  const flash = comp.hitFlashTimer > 0;
+
+  ctx.save();
+  ctx.translate(pt.x, pt.y);
+
+  ctx.fillStyle = flash ? '#000000' : '#ffffff';
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = Math.max(1.8, r * 0.14);
+  ctx.beginPath();
+  ctx.rect(-r * 0.85, -r * 0.72, r * 1.7, r * 1.44);
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.fillStyle = flash ? '#ffffff' : '#000000';
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.38, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = flash ? '#000000' : '#ffffff';
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.16, 0, Math.PI * 2);
+  ctx.fill();
+
+  const bw = Math.max(24, r * 2.2);
+  const pct = Math.max(0, comp.hp / Math.max(1, comp.maxHp));
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(-bw / 2, -r * 1.38, bw, 4.5);
+  ctx.fillStyle = '#000000';
+  ctx.fillRect(-bw / 2, -r * 1.38, bw * pct, 4.5);
+  ctx.strokeStyle = '#000000';
+  ctx.lineWidth = 1;
+  ctx.strokeRect(-bw / 2, -r * 1.38, bw, 4.5);
+
+  ctx.font = '700 8px "Space Mono", monospace';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#000000';
+  ctx.fillText(comp.label, 0, -r * 1.62);
+
+  ctx.restore();
+}
+
+function drawGearOutline(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  outerR: number,
+  innerR: number,
+  teeth: number,
+  angle: number,
+  fill: string
+): void {
+  ctx.beginPath();
+  for (let i = 0; i < teeth * 2; i++) {
+    const a = angle + (i / (teeth * 2)) * Math.PI * 2;
+    const rad = i % 2 === 0 ? outerR : innerR;
+    const vx = x + Math.cos(a) * rad;
+    const vy = y + Math.sin(a) * rad;
+    if (i === 0) ctx.moveTo(vx, vy);
+    else ctx.lineTo(vx, vy);
+  }
+  ctx.closePath();
+  ctx.fillStyle = fill;
+  ctx.fill();
+  ctx.strokeStyle = '#000000';
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(x, y, innerR * 0.42, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.stroke();
+}
+
+function drawBossEntity(
+  ctx: CanvasRenderingContext2D,
+  cam: CameraBasis,
+  boss: BossRuntimeState,
+  fighter: FighterState,
+  playerPos: Vec3,
+  time: number
+): void {
+  const flash = boss.hitFlashTimer > 0 || fighter.hitFlashTimer > 0;
+  const facingSign = playerPos.x >= fighter.pos.x ? 1 : -1;
+
+  // --- BOSS 1: THE HOLLOW TITAN ---
+  if (boss.bossId === 'hollow_titan') {
+    const base = project(cam, { x: fighter.pos.x, y: fighter.pos.y, z: fighter.pos.z });
+    const top = project(cam, { x: fighter.pos.x, y: fighter.pos.y + 3.75, z: fighter.pos.z });
+    if (!base || !top) return;
+
+    const h = Math.max(38, base.y - top.y);
+    const w = h * 0.72;
+    const stomp = Math.sin(boss.animPhase * 4.5) * h * 0.028;
+    const staggerTilt = boss.staggerTimer > 0 ? Math.sin(time * 22) * 0.06 : 0;
+
+    ctx.save();
+    ctx.translate(base.x, base.y);
+    ctx.rotate(staggerTilt);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    const lw = Math.max(2, h * 0.032);
+    ctx.lineWidth = lw;
+    ctx.strokeStyle = '#000000';
+
+    const legW = w * 0.28;
+    const legH = h * 0.34;
+    ctx.fillStyle = flash ? '#000000' : '#ffffff';
+    ctx.fillRect(-w * 0.34, -legH + Math.max(0, stomp), legW, legH - Math.max(0, stomp));
+    ctx.strokeRect(-w * 0.34, -legH + Math.max(0, stomp), legW, legH - Math.max(0, stomp));
+    ctx.fillRect(w * 0.06, -legH + Math.max(0, -stomp), legW, legH - Math.max(0, -stomp));
+    ctx.strokeRect(w * 0.06, -legH + Math.max(0, -stomp), legW, legH - Math.max(0, -stomp));
+
+    const torsoTop = -h * 0.82;
+    const torsoH = h * 0.52;
+    const chestOpen = boss.weakPointExposed || boss.staggerTimer > 0 ? w * 0.09 : 0;
+    ctx.fillStyle = flash ? '#000000' : '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(-w * 0.44 - chestOpen, torsoTop);
+    ctx.lineTo(-w * 0.08, torsoTop - h * 0.04);
+    ctx.lineTo(w * 0.08, torsoTop - h * 0.04);
+    ctx.lineTo(w * 0.44 + chestOpen, torsoTop);
+    ctx.lineTo(w * 0.38, torsoTop + torsoH);
+    ctx.lineTo(-w * 0.38, torsoTop + torsoH);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    if (!flash) {
+      ctx.lineWidth = Math.max(1.2, lw * 0.6);
+      ctx.beginPath();
+      ctx.moveTo(-w * 0.3, torsoTop + torsoH * 0.2);
+      ctx.lineTo(-w * 0.14, torsoTop + torsoH * 0.46);
+      ctx.lineTo(-w * 0.22, torsoTop + torsoH * 0.72);
+      ctx.moveTo(w * 0.28, torsoTop + torsoH * 0.26);
+      ctx.lineTo(w * 0.12, torsoTop + torsoH * 0.52);
+      ctx.lineTo(w * 0.24, torsoTop + torsoH * 0.78);
+      ctx.stroke();
+      ctx.lineWidth = lw;
+    }
+
+    for (const side of [-1, 1]) {
+      const px = side * (w * 0.5 + chestOpen * 0.6);
+      const py = torsoTop + h * 0.02;
+      ctx.fillStyle = flash ? '#000000' : '#e8e8e8';
+      ctx.beginPath();
+      ctx.moveTo(px - side * w * 0.12, py - h * 0.08);
+      ctx.lineTo(px + side * w * 0.16, py - h * 0.02);
+      ctx.lineTo(px + side * w * 0.2, py + h * 0.18);
+      ctx.lineTo(px - side * w * 0.08, py + h * 0.16);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+
+      const armSwing = Math.sin(boss.animPhase * 4.5 + (side === 1 ? Math.PI : 0)) * h * 0.03;
+      ctx.fillStyle = flash ? '#000000' : '#ffffff';
+      ctx.fillRect(px - w * 0.09, py + h * 0.15 + armSwing, w * 0.19, h * 0.36);
+      ctx.strokeRect(px - w * 0.09, py + h * 0.15 + armSwing, w * 0.19, h * 0.36);
+    }
+
+    const headY = torsoTop - h * 0.17;
+    ctx.fillStyle = flash ? '#000000' : '#ffffff';
+    ctx.fillRect(-w * 0.17, headY, w * 0.34, h * 0.17);
+    ctx.strokeRect(-w * 0.17, headY, w * 0.34, h * 0.17);
+    ctx.fillStyle = flash ? '#ffffff' : '#000000';
+    ctx.fillRect(-w * 0.11, headY + h * 0.06, w * 0.22, h * 0.045);
+
+    const coreY = torsoTop + torsoH * 0.45;
+    if (boss.weakPointExposed || boss.staggerTimer > 0) {
+      const pulse = 1 + Math.sin(time * 18) * 0.18;
+      const cr = w * 0.14 * pulse;
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      ctx.moveTo(0, coreY - cr * 1.25);
+      ctx.lineTo(cr, coreY);
+      ctx.lineTo(0, coreY + cr * 1.25);
+      ctx.lineTo(-cr, coreY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(0, coreY - cr * 0.65);
+      ctx.lineTo(cr * 0.52, coreY);
+      ctx.lineTo(0, coreY + cr * 0.65);
+      ctx.lineTo(-cr * 0.52, coreY);
+      ctx.closePath();
+      ctx.fill();
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = 1.6;
+      const tOut = cr * 1.85;
+      const tIn = cr * 1.3;
+      ctx.beginPath();
+      ctx.moveTo(-tOut, coreY);
+      ctx.lineTo(-tIn, coreY);
+      ctx.moveTo(tIn, coreY);
+      ctx.lineTo(tOut, coreY);
+      ctx.moveTo(0, coreY - tOut * 1.1);
+      ctx.lineTo(0, coreY - tIn * 1.1);
+      ctx.moveTo(0, coreY + tIn * 1.1);
+      ctx.lineTo(0, coreY + tOut * 1.1);
+      ctx.stroke();
+    } else if (boss.armorActive) {
+      ctx.strokeStyle = '#000000';
+      ctx.lineWidth = Math.max(1.8, lw * 0.8);
+      for (const side of [-1, 1]) {
+        const ax = side * w * 0.68;
+        const ay = coreY + Math.sin(time * 3 + side) * 4;
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.moveTo(ax, ay - h * 0.19);
+        ctx.lineTo(ax + side * w * 0.12, ay);
+        ctx.lineTo(ax, ay + h * 0.19);
+        ctx.lineTo(ax - side * w * 0.08, ay);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+    }
+
+    ctx.restore();
+    return;
+  }
+
+  // --- BOSS 2: THE INK WRAITH ---
+  if (boss.bossId === 'ink_wraith') {
+    if (boss.vanished) {
+      const p = project(cam, { x: fighter.pos.x, y: 0.25, z: fighter.pos.z });
+      if (p) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(0,0,0,0.45)';
+        ctx.lineWidth = 1.6;
+        ctx.setLineDash([4, 5]);
+        drawGroundRing3D(ctx, cam, fighter.pos.x, fighter.pos.z, 1.05 + Math.sin(time * 12) * 0.15, 0.16, 20);
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+      return;
+    }
+
+    const hoverY = 0.42 + Math.sin(time * 3.8) * 0.18;
+    const base = project(cam, { x: fighter.pos.x, y: hoverY, z: fighter.pos.z });
+    const top = project(cam, { x: fighter.pos.x, y: hoverY + 2.85, z: fighter.pos.z });
+    if (!base || !top) return;
+
+    const h = Math.max(26, base.y - top.y);
+    const w = h * 0.56;
+
+    ctx.save();
+    ctx.translate(base.x, base.y);
+    ctx.lineJoin = 'round';
+    ctx.lineCap = 'round';
+
+    ctx.strokeStyle = 'rgba(0,0,0,0.55)';
+    ctx.lineWidth = Math.max(1.2, h * 0.02);
+    for (let i = -2; i <= 2; i++) {
+      const wx = i * w * 0.18;
+      const sway = Math.sin(time * 5.2 + i * 1.3) * w * 0.16;
+      ctx.beginPath();
+      ctx.moveTo(wx, -h * 0.18);
+      ctx.quadraticCurveTo(wx + sway, h * 0.04, wx - sway * 0.8, h * 0.2);
+      ctx.stroke();
+    }
+
+    // Main jagged shadow silhouette (solid & sharp vs dashed translucent decoys!)
+    ctx.fillStyle = flash ? '#ffffff' : '#000000';
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = Math.max(2, h * 0.032);
+    ctx.beginPath();
+    ctx.moveTo(0, -h);
+    ctx.lineTo(w * 0.52, -h * 0.72);
+    ctx.lineTo(w * 0.7, -h * 0.26);
+    ctx.lineTo(w * 0.36, -h * 0.02);
+    ctx.lineTo(w * 0.12, -h * 0.18);
+    ctx.lineTo(-w * 0.14, 0);
+    ctx.lineTo(-w * 0.42, -h * 0.04);
+    ctx.lineTo(-w * 0.72, -h * 0.3);
+    ctx.lineTo(-w * 0.5, -h * 0.74);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = flash ? '#000000' : '#ffffff';
+    ctx.fillRect(-w * 0.22, -h * 0.82, w * 0.14, h * 0.04);
+    ctx.fillRect(w * 0.08, -h * 0.82, w * 0.14, h * 0.04);
+
+    // SIGNATURE TELL: Solid crisp white inner core diamond (MISSING on all decoys!)
+    const cr = w * 0.19;
+    ctx.fillStyle = flash ? '#000000' : '#ffffff';
+    ctx.strokeStyle = flash ? '#000000' : '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(0, -h * 0.52 - cr * 1.25);
+    ctx.lineTo(cr, -h * 0.52);
+    ctx.lineTo(0, -h * 0.52 + cr * 1.25);
+    ctx.lineTo(-cr, -h * 0.52);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = flash ? '#ffffff' : '#000000';
+    ctx.beginPath();
+    ctx.arc(0, -h * 0.52, cr * 0.34, 0, Math.PI * 2);
+    ctx.fill();
+
+    for (const side of [-1, 1]) {
+      const hx = side * w * 0.88;
+      const hy = -h * 0.44 + Math.sin(time * 6 + side) * h * 0.05;
+      ctx.fillStyle = flash ? '#ffffff' : '#000000';
+      ctx.beginPath();
+      ctx.arc(hx, hy, w * 0.11, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+    }
+
+    ctx.restore();
+    return;
+  }
+
+  // --- BOSS 3: THE IRON DEVOURER ---
+  const base = project(cam, { x: fighter.pos.x, y: fighter.pos.y, z: fighter.pos.z });
+  const top = project(cam, { x: fighter.pos.x, y: fighter.pos.y + 3.2, z: fighter.pos.z });
+  if (!base || !top) return;
+
+  const h = Math.max(32, base.y - top.y);
+  const w = h * 0.86;
+  const chug = Math.abs(Math.sin(boss.animPhase * 6)) * h * 0.025;
+  const staggerTilt = boss.staggerTimer > 0 ? Math.sin(time * 24) * 0.07 : 0;
+
+  ctx.save();
+  ctx.translate(base.x, base.y);
+  ctx.rotate(staggerTilt);
+  ctx.lineWidth = Math.max(1.9, h * 0.028);
+  ctx.strokeStyle = '#000000';
+  ctx.lineJoin = 'round';
+
+  drawGearOutline(ctx, -w * 0.36, -h * 0.78 - chug, w * 0.21, w * 0.15, 8, boss.gearAngle, '#ffffff');
+  drawGearOutline(ctx, w * 0.38, -h * 0.72 - chug, w * 0.17, w * 0.12, 7, -boss.gearAngle * 1.25, '#e8e8e8');
+
+  for (const side of [-1, 1]) {
+    const lx = side * w * 0.28;
+    const lift = Math.max(0, Math.sin(boss.animPhase * 6 + (side === 1 ? Math.PI : 0)) * h * 0.04);
+    ctx.fillStyle = flash ? '#000000' : '#ffffff';
+    ctx.fillRect(lx - w * 0.1, -h * 0.32 - lift, w * 0.2, h * 0.32 + lift);
+    ctx.strokeRect(lx - w * 0.1, -h * 0.32 - lift, w * 0.2, h * 0.32 + lift);
+    ctx.beginPath();
+    ctx.arc(lx, -h * 0.32 - lift, w * 0.08, 0, Math.PI * 2);
+    ctx.fillStyle = '#000000';
+    ctx.fill();
+  }
+
+  const hullY = -h * 0.8 - chug;
+  const hullH = h * 0.52;
+  ctx.fillStyle = flash ? '#000000' : '#ffffff';
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.48, hullY + hullH * 0.2);
+  ctx.lineTo(-w * 0.34, hullY);
+  ctx.lineTo(w * 0.34, hullY);
+  ctx.lineTo(w * 0.48, hullY + hullH * 0.2);
+  ctx.lineTo(w * 0.44, hullY + hullH);
+  ctx.lineTo(-w * 0.44, hullY + hullH);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  const overload = boss.action === 'windup_overload' || boss.action === 'firing_overload';
+  const slitH = overload ? hullH * 0.36 : hullH * 0.2;
+  const slitY = hullY + hullH * 0.36;
+  ctx.fillStyle = flash ? '#ffffff' : '#000000';
+  ctx.fillRect(-w * 0.32, slitY, w * 0.64, slitH);
+  ctx.fillStyle = flash ? '#000000' : '#ffffff';
+  const bars = 5;
+  for (let i = 0; i < bars; i++) {
+    const bx = -w * 0.27 + (i / (bars - 1)) * w * 0.54;
+    ctx.fillRect(bx - w * 0.028, slitY + 2, w * 0.056, Math.max(3, slitH - 4));
+  }
+
+  ctx.fillStyle = flash ? '#000000' : '#d8d8d8';
+  ctx.fillRect(-w * 0.24, hullY - h * 0.16, w * 0.12, h * 0.16);
+  ctx.strokeRect(-w * 0.24, hullY - h * 0.16, w * 0.12, h * 0.16);
+  ctx.fillRect(w * 0.12, hullY - h * 0.16, w * 0.12, h * 0.16);
+  ctx.strokeRect(w * 0.12, hullY - h * 0.16, w * 0.12, h * 0.16);
+
+  ctx.fillStyle = flash ? '#ffffff' : '#000000';
+  for (const rx of [-w * 0.38, w * 0.38]) {
+    for (const ry of [hullY + hullH * 0.16, hullY + hullH * 0.84]) {
+      ctx.beginPath();
+      ctx.arc(rx, ry, Math.max(1.6, w * 0.028), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  if (boss.staggerTimer > 0) {
+    ctx.strokeStyle = '#000000';
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < 4; i++) {
+      const a = time * 10 + (i * Math.PI) / 2;
+      const sx = Math.cos(a) * w * 0.58 * facingSign;
+      const sy = hullY + hullH * 0.25 + Math.sin(a * 1.3) * h * 0.16;
+      ctx.beginPath();
+      ctx.moveTo(sx - 5, sy - 4);
+      ctx.lineTo(sx + 5, sy + 4);
+      ctx.stroke();
+    }
+  }
+
+  ctx.restore();
 }

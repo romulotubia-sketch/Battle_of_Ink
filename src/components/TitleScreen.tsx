@@ -1,5 +1,5 @@
 import React from 'react';
-import { Maximize2, Minimize2, Play, Trophy, Users, Volume2, VolumeX } from 'lucide-react';
+import { Maximize2, Minimize2, Play, Skull, Trophy, Users, Volume2, VolumeX } from 'lucide-react';
 import { CHARACTER_LIST, CHARACTERS } from '../game/characters';
 import {
   MAX_MASTERY_LEVEL,
@@ -17,6 +17,8 @@ interface TitleScreenProps {
   onOpenPlay: () => void;
   onOpenTournament: () => void;
   hasActiveTournament?: boolean;
+  onOpenBosses: () => void;
+  bossProgress?: { done: number; total: number };
   onOpenAllCharacters: () => void;
   onOpenAudioSettings: () => void;
   muted: boolean;
@@ -33,6 +35,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onOpenPlay,
   onOpenTournament,
   hasActiveTournament = false,
+  onOpenBosses,
+  bossProgress,
   onOpenAllCharacters,
   onOpenAudioSettings,
   muted,
@@ -211,6 +215,23 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           {hasActiveTournament && (
             <span className="font-mono-num text-[9px] uppercase bg-black text-white px-1 py-0.5 leading-none">
               Continue
+            </span>
+          )}
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            onUiSound?.('click');
+            onOpenBosses();
+          }}
+          className="ink-btn w-full py-2 px-3 text-xs font-bold flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap"
+          style={{ boxShadow: '2px 2px 0px #000000' }}
+        >
+          <Skull className="w-3.5 h-3.5 stroke-[2.5]" />
+          <span>Boss Battles</span>
+          {bossProgress && (
+            <span className="font-mono-num text-[10px] text-black/60">
+              ({bossProgress.done}/{bossProgress.total})
             </span>
           )}
         </button>
